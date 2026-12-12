@@ -72,12 +72,18 @@ def db():
             yield conn
 
 
-def save(kind, name, body, expected: int):
+def save(kind, name, body, expected: int, *, project_revision=None):
     if not name.strip() or len(name) > 150:
         raise ValueError("Укажите короткий непустой идентификатор")
     digest = fingerprint(body)
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
+        if project_revision is not None:
+            current = c.execute(
+                "SELECT max(rev) FROM records WHERE kind='project' AND name=?", (name,)
+            ).fetchone()[0]
+            if current != project_revision:
+                raise ValueError(f"Проект изменился. Текущая редакция {current}")
         last = c.execute(
             "SELECT rev,digest FROM records WHERE kind=? AND name=? ORDER BY rev DESC LIMIT 1",
             (kind, name),
@@ -94,13 +100,15 @@ def save(kind, name, body, expected: int):
         return {"name": name, "revision": rev + 1, "sha256": digest, "unchanged": False}
 
 
-def read(kind, name, revision=None):
+def read(kind, name, revision=None, *, optional=False):
     with db() as c:
         r = c.execute(
             "SELECT * FROM records WHERE kind=? AND name=? AND (? IS NULL OR rev=?) ORDER BY rev DESC LIMIT 1",
             (kind, name, revision, revision),
         ).fetchone()
         if r is None:
+            if optional:
+                return None
             raise ValueError(f"Не найдено {kind} {name} версии {revision}")
         return {
             "name": name,

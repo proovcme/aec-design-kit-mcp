@@ -20,9 +20,9 @@ def test_stdio(sandbox):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             names = {t.name for t in (await session.list_tools()).tools}
-            assert len(names) == 49
+            assert len(names) == 52
             assert len([n for n in names if n.startswith("sp_")]) == 18
-            assert len([n for n in names if n.startswith("kit_")]) == 21
+            assert len([n for n in names if n.startswith("kit_")]) == 24
 
             async def call(tool, **args):
                 r = await session.call_tool(tool, args)
@@ -55,6 +55,26 @@ def test_stdio(sandbox):
             assert (await call("kit_save_project", name="test", project=data("office.json")))[
                 "revision"
             ] == 1
+            method = await call("kit_design_process", discipline="СКС", stage="routes")
+            assert method["stages"][0]["stage"] == "routes"
+            response = await call(
+                "kit_design_update",
+                name="test",
+                project_revision=1,
+                expected_revision=0,
+                preview=False,
+                decisions=[
+                    dict(
+                        stage="inputs",
+                        solution="Локальная подоснова в мм",
+                        evidence=["План этажа"],
+                        check="Контрольный размер 6000 мм",
+                    )
+                ],
+            )
+            assert response["design_revision"] == 1
+            status = await call("kit_design_review", name="test")
+            assert status["next"] == ["scope"]
             sample = data("coordination.json")
             result = await call("kit_check_interfaces", interfaces=sample["interfaces"])
             assert result["interfaces"][0]["missing"] == ["D3"]

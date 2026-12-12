@@ -22,10 +22,19 @@ entry = {
 }
 # Upgrade only known, unmodified releases. Check all skills before editing config.toml.
 previous = {
-    "aec-design-kit/SKILL.md": "7fb6bbcc76d4449fe9017547bc2955c86f1dce787dcfeb7d49471b99cd855581"
+    "aec-design-kit/SKILL.md": {
+        "7fb6bbcc76d4449fe9017547bc2955c86f1dce787dcfeb7d49471b99cd855581",
+        "1c5d9ded7f922902a0224f0d9dc3cb09d8e4ffd3c46ab4ebd90fb73b977df53b",
+    },
+    "aec-design-security-systems/SKILL.md": {
+        "cc69726bf1d0c60bbddfdde4ec7f17f49861fe8f63d3ecb7ece5bc2b5de0ec24"
+    },
 }
 pending = {}
 for rel in (
+    "aec-engineering-design-process/SKILL.md",
+    "aec-engineering-design-process/agents/openai.yaml",
+    "aec-engineering-design-process/references/process.md",
     "aec-design-kit/SKILL.md",
     "aec-design-security-systems/SKILL.md",
     "aec-design-security-systems/agents/openai.yaml",
@@ -36,7 +45,7 @@ for rel in (
     old_data = dst.read_bytes() if dst.exists() else None
     if old_data == new:
         continue
-    if old_data is not None and hashlib.sha256(old_data).hexdigest() != previous.get(rel):
+    if old_data is not None and hashlib.sha256(old_data).hexdigest() not in previous.get(rel, set()):
         raise RuntimeError(f"Локальные изменения в {dst}. Сравните с {skill}")
     pending[dst] = (old_data, new)
 before = cfg.read_bytes() if cfg.exists() else b""

@@ -145,6 +145,9 @@ def test_installer(sandbox):
         skill.read_bytes()
         == (storage.REPO / "skills/aec-design-security-systems/SKILL.md").read_bytes()
     )
+    for part in ["SKILL.md", "agents/openai.yaml", "references/process.md"]:
+        relative = "skills/aec-engineering-design-process/" + part
+        assert (sandbox / relative).read_bytes() == (storage.REPO / relative).read_bytes()
     cfg = (sandbox / "config.toml").read_bytes()
     subprocess.run(cmd, env=env, check=True)
     skill.write_bytes(b"custom")

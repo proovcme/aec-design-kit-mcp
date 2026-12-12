@@ -21,6 +21,9 @@ files = [
         "skills/aec-design-kit/SKILL.md",
         "skills/aec-design-security-systems/SKILL.md",
         "skills/aec-design-security-systems/agents/openai.yaml",
+        "skills/aec-engineering-design-process/SKILL.md",
+        "skills/aec-engineering-design-process/agents/openai.yaml",
+        "skills/aec-engineering-design-process/references/process.md",
         "examples/coordination.json",
     ]
 ]
