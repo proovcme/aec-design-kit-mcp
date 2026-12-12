@@ -19,7 +19,8 @@ from . import storage as store
 from .audit import run
 from .bom import assembly_checks, duplicates, import_spec, norm
 from .exchange import diff, export
-from .model import Assembly, Placement, Project, Spec
+from .interfaces import compare_interfaces
+from .model import Assembly, Interface, Placement, Project, Spec
 
 mcp = FastMCP(
     "aec-design-kit",
@@ -32,7 +33,7 @@ Limit = Annotated[int, Field(ge=1, le=200)]
 Offset = Annotated[int, Field(ge=0)]
 Record = Literal["project", "assembly"]
 Section = Literal["rooms", "nodes", "edges", "links", "spec", "sheets", "basis"]
-Result = Literal["findings", "journal", "routes", "sheets", "parts", "totals"]
+Result = Literal["findings", "journal", "routes", "sheets", "parts", "totals", "references"]
 
 
 @mcp.tool()
@@ -162,7 +163,7 @@ def kit_dwg_spec(
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> dict[str, Any]:
-    """Прочитать девятиграфную СО из таблиц DWG. Пустое количество остаётся неизвестным. Проверить разбор граф перед использованием."""
+    """Прочитать девятиграфную СО из DWG. В разделе «Учтено в других томах» сохранять строки без номера как other. Задайте префикс тома. Сверьте справочные ссылки и skipped."""
     batch = import_spec(drawing_id, layout_prefix, position_prefix)
     return {
         "total": len(batch["rows"]),
@@ -173,14 +174,26 @@ def kit_dwg_spec(
 
 @mcp.tool()
 def kit_check_spec(rows: list[Spec]) -> dict[str, Any]:
-    """Проверить список позиций на двойной заказ физического изделия, повтор артикула, единицы и незаданные объёмы."""
+    """Проверить список позиций на двойной заказ физического изделия, повтор артикула, единицы и объёмы. Для other передайте note с печатной ссылкой и accounted_in с точным ключом позиции поставщика."""
     findings = []
 
     def issue(code, element, text, severity="error"):
         findings.append({"code": code, "element": element, "message": text, "severity": severity})
 
     duplicates(rows, issue)
-    return {"checked": len(rows), "findings": findings}
+    return {
+        "checked": len(rows),
+        "findings": findings,
+        "references": [r.model_dump() for r in rows if r.delivery != "purchase"],
+    }
+
+
+@mcp.tool()
+def kit_check_interfaces(interfaces: list[Interface]) -> dict[str, Any]:
+    """Сверить марки между разделами, например проходы СКУД с заданием СПС и портами СКС. На каждую связь задайте документы, нужные и учтённые марки и при наличии число доступных мест. Не определяет соответствие нормам."""
+    if not interfaces:
+        raise ValueError("Передайте хотя бы одну связь")
+    return compare_interfaces(interfaces)
 
 
 @mcp.tool()
@@ -277,7 +290,7 @@ def kit_check(
     offset: Offset = 0,
     limit: Limit = 40,
 ) -> dict[str, Any]:
-    """Проверить сохранённую версию или входной проект без записи. Вернуть замечания, трассы, КЖ, состав, закупку или проверку PDF."""
+    """Проверить сохранённую версию или входной проект без записи. Вернуть замечания, трассы, КЖ, состав, закупку, справочные позиции (references) или проверку PDF с отметками существующего оборудования."""
     if bool(name) == bool(project):
         raise ValueError("Передайте либо name, либо project")
     if name:
@@ -287,7 +300,7 @@ def kit_check(
     elif revision is not None:
         raise ValueError("revision относится к сохранённому проекту")
     report = run(project)
-    rows = report["bom"][section] if section in ("parts", "totals") else report[section]
+    rows = report["bom"][section] if section in ("parts", "totals", "references") else report[section]
     return {
         **{k: report[k] for k in ("scope", "status", "counts", "coverage")},
         "revision": revision,

@@ -1,8 +1,8 @@
 """Register this editable checkout in Codex and install the companion skill locally."""
 
+import hashlib
 import json
 import os
-import shutil
 import sys
 import tomllib
 from pathlib import Path
@@ -20,12 +20,25 @@ entry = {
     "startup_timeout_sec": 30.0,
     "tool_timeout_sec": 330.0,
 }
-skill = REPO / "skills" / key / "SKILL.md"
-dst = root / "skills" / key / "SKILL.md"
-if dst.exists() and dst.read_bytes() != skill.read_bytes():
-    raise RuntimeError(f"Отличается установленный навык {dst}. Сравните с {skill}")
-if not skill.is_file():
-    raise FileNotFoundError(skill)
+# Upgrade only known, unmodified releases. Check all skills before editing config.toml.
+previous = {
+    "aec-design-kit/SKILL.md": "7fb6bbcc76d4449fe9017547bc2955c86f1dce787dcfeb7d49471b99cd855581"
+}
+pending = {}
+for rel in (
+    "aec-design-kit/SKILL.md",
+    "aec-design-security-systems/SKILL.md",
+    "aec-design-security-systems/agents/openai.yaml",
+):
+    skill = REPO / "skills" / rel
+    dst = root / "skills" / rel
+    new = skill.read_bytes()
+    old_data = dst.read_bytes() if dst.exists() else None
+    if old_data == new:
+        continue
+    if old_data is not None and hashlib.sha256(old_data).hexdigest() != previous.get(rel):
+        raise RuntimeError(f"Локальные изменения в {dst}. Сравните с {skill}")
+    pending[dst] = (old_data, new)
 before = cfg.read_bytes() if cfg.exists() else b""
 current = tomllib.loads(before.decode("utf-8-sig"))
 old = current.get("mcp_servers", {}).get(key)
@@ -48,7 +61,10 @@ if old is None:
         raise RuntimeError("Проверить настройки Codex")
 elif old.get("command") != exe or old.get("args") != entry["args"]:
     raise RuntimeError("Уже задан другой сервер под этим именем")
-dst.parent.mkdir(parents=True, exist_ok=True)
-if not dst.exists():
-    shutil.copyfile(skill, dst)
-print(key, exe, dst)
+for dst, (old_data, new) in pending.items():
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if (dst.read_bytes() if dst.exists() else None) != old_data:
+        raise RuntimeError(f"Файл изменился во время установки {dst}")
+    dst.write_bytes(new)
+    print("Installed", dst)
+print(key, exe)

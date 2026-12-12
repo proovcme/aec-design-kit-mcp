@@ -35,7 +35,7 @@ async def main():
                 raise RuntimeError(str(result.content)[:600])
             return result.structuredContent
 
-        assert len(tools.tools) == 48
+        assert len(tools.tools) == 49
         vendors = (await call("list_vendors"))["result"]
         sources = (await call("sp_sources"))["items"]
         print("Catalog", len(vendors), "vendors, standards sources", ",".join(s["id"] for s in sources))
@@ -50,7 +50,13 @@ async def main():
             library["total"],
             "blocks",
         )
-        for q in ["розетка СКС", "дифавтомат"]:
+        for q in [
+            "розетка СКС",
+            "дифавтомат",
+            "камера СОТ",
+            "проход СКУД",
+            "существующее оборудование",
+        ]:
             first = (await call("kit_search_blocks", query=q))["items"][0]
             print(q, (await call("kit_block", block_id=first["id"]))["current"])
         if args.online:

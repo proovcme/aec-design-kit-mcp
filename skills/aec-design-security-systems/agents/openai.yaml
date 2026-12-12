@@ -1,0 +1,4 @@
+interface:
+  display_name: "Проектирование СОТ и СКУД"
+  short_description: "Планы, схемы, расчёты и увязка смежных поставок"
+  default_prompt: "Примени $aec-design-security-systems для проверки планов СОТ и СКУД по обследованию и смежным разделам."

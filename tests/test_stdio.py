@@ -20,9 +20,9 @@ def test_stdio(sandbox):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             names = {t.name for t in (await session.list_tools()).tools}
-            assert len(names) == 48
+            assert len(names) == 49
             assert len([n for n in names if n.startswith("sp_")]) == 18
-            assert len([n for n in names if n.startswith("kit_")]) == 20
+            assert len([n for n in names if n.startswith("kit_")]) == 21
 
             async def call(tool, **args):
                 r = await session.call_tool(tool, args)
@@ -42,7 +42,7 @@ def test_stdio(sandbox):
             missing = await call("sp_open_document", url="https://invalid.invalid/no")
             assert missing["status"] == "error" and missing["error_code"] == "URL_NOT_ALLOWED"
             assert (await session.read_resource("sp://help")).contents
-            assert (await call("kit_load_library"))["blocks"] >= 76
+            assert (await call("kit_load_library"))["blocks"] >= 80
             sr = await call("kit_search_blocks", query="розетка СКС")
             assert sr["items"][0]["dynamic"]
 
@@ -55,6 +55,10 @@ def test_stdio(sandbox):
             assert (await call("kit_save_project", name="test", project=data("office.json")))[
                 "revision"
             ] == 1
+            sample = data("coordination.json")
+            result = await call("kit_check_interfaces", interfaces=sample["interfaces"])
+            assert result["interfaces"][0]["missing"] == ["D3"]
+            assert not (await call("kit_check_spec", rows=sample["rows"]))["findings"]
             journal = await call("kit_check", name="test", section="journal")
             assert journal["items"][0]["length_m"] == 5
             assert (await call("kit_inventory"))["projects"][0]["name"] == "test"

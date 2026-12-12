@@ -97,8 +97,12 @@ def export(record):
         (d / (name + ".json")).write_text(canonical(value), encoding="utf-8")
     for key in ("findings", "journal", "routes", "sheets"):
         write_csv(d / (key + ".csv"), report[key])
-    for key in ("parts", "totals"):
+    for key in ("parts", "totals", "references"):
         write_csv(d / (key + ".csv"), report["bom"][key])
+    write_csv(
+        d / "existing.csv",
+        [{"sheet": s["id"], **mark} for s in report["sheets"] for mark in s.get("existing", [])],
+    )
     return {
         "directory": str(d),
         "files": sorted(q.name for q in d.iterdir()),
@@ -109,6 +113,12 @@ def export(record):
 
 
 def diff(a, b):
+    # Compare older records with defaults for newly introduced optional fields.
+    a, b = (
+        {**item, "data": Project.model_validate(item["data"]).model_dump(mode="json")}
+        for item in (a, b)
+    )
+
     def changed(key):
         left = {r.get("id", r.get("position")): r for r in a["data"][key]}
         right = {r.get("id", r.get("position")): r for r in b["data"][key]}

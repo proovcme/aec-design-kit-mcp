@@ -6,11 +6,80 @@ from contextlib import ExitStack
 
 import pymupdf as pdf
 
+from .model import SurveyMark
 from .storage import sha, source
 
 
 def flat(s):
     return "".join(s.casefold().split())
+
+
+def survey_rows(p, sheet, issue):
+    """Retain observations even when a PDF cannot be read."""
+    rows = {}
+    for mark in sheet.existing:
+        key = mark.mark.casefold()
+        if key in rows:
+            issue("SURVEY_REPEAT", sheet.id, "Повтор марки обследования " + mark.mark)
+        rows[key] = mark
+    for node in p.nodes:
+        if node.phase in ("existing", "reuse", "relocate") and sheet.id in node.issue_sheets:
+            rows.setdefault(node.id.casefold(), SurveyMark(mark=node.id, evidence=node.evidence))
+    for mark in rows.values():
+        if not mark.evidence:
+            issue("SURVEY_SOURCE", sheet.id, "Нет основания для " + mark.mark, "review")
+        if mark.location == "zone":
+            issue(
+                "SURVEY_ZONE",
+                sheet.id,
+                mark.mark + " показано по зоне. Точная привязка не подтверждена",
+                "review",
+            )
+    return [{**mark.model_dump(), "on_plan": None} for mark in rows.values()]
+
+
+def check_plan_marks(sheet, words, existing, markup, issue):
+    # All rectangles are in displayed paper space. CAD may use separate text objects for each word.
+    points = {}
+    for token, pt in words:
+        points.setdefault(token.casefold().strip(".,:()"), []).append(pt)
+    if not sheet.region_mm:
+        return
+    for mark in markup:
+        if mark.casefold().strip(".,:()") not in points:
+            issue("PRINT_MARK", sheet.id, "Марка не найдена в графической части: " + mark, "review")
+    for row in existing:
+        mark = row["mark"]
+        name = mark.casefold().strip(".,:()")
+        status = row["label"].casefold().strip(".,:()")
+        labels = points.get(status, [])
+        positions = points.get(name, [])
+        row["on_plan"] = False
+        if not positions:
+            issue("EXISTING_MARK", sheet.id, "Нет марки существующего оборудования на плане: " + mark)
+            continue
+        if len(positions) > 1:
+            issue(
+                "SURVEY_REPEAT", sheet.id, "Марка встречается на плане несколько раз: " + mark, "review"
+            )
+        for pt in positions:
+            # One status label cannot qualify two neighbouring marks.
+            nearby = [
+                q
+                for q in labels
+                if abs(q.y - pt.y) <= 3 * 72 / 25.4 and abs(q.x - pt.x) <= 30 * 72 / 25.4
+            ]
+            if nearby:
+                labels.remove(min(nearby, key=lambda q: abs(q.x - pt.x) + abs(q.y - pt.y)))
+                row["on_plan"] = True
+                break
+        if not row["on_plan"]:
+            issue(
+                "EXISTING_LABEL",
+                sheet.id,
+                f"Проверить подпись {mark} {row['label']} в графической части",
+                "review",
+            )
 
 
 def pages(p, issue, snapshot):
@@ -22,6 +91,10 @@ def pages(p, issue, snapshot):
         for s in p.sheets:
             record = {"id": s.id, "page": s.page, "kind": s.kind}
             result.append(record)
+            if s.kind == "plan":
+                record["existing"] = survey_rows(p, s, issue)
+            elif s.existing:
+                issue("SURVEY_PLAN", s.id, "Привяжите наблюдения к плану")
             markup = [n.id for n in p.nodes if s.id in n.issue_sheets and n.phase != "remove"]
             if s.drawing_id:
                 dw = snapshot(s.drawing_id)
@@ -73,6 +146,8 @@ def pages(p, issue, snapshot):
                     if flat(phrase) not in plain:
                         issue("PRINT_TEXT", s.id, "Не найдено на отпечатке: " + phrase)
                 for marker in markup:
+                    if s.kind == "plan" and s.region_mm:
+                        continue
                     if marker.casefold() not in marks:
                         issue("PRINT_MARK", s.id, "Нет марки " + marker, "review")
                 if s.kind == "plan":
@@ -96,10 +171,13 @@ def pages(p, issue, snapshot):
                         issue("PLAN_BOUNDS", s.id, "Ошибочная область исключения")
                         continue
                     words = Counter()
+                    graphic = []
                     for w in page.get_text("words"):
                         pt = pdf.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) * page.rotation_matrix
                         if rect.contains(pt) and not any(b.contains(pt) for b in exclude):
                             words[w[4]] += 1
+                            graphic.append((w[4], pt))
+                    check_plan_marks(s, graphic, record["existing"], markup, issue)
                     rooms = {r.id: r for r in p.rooms}
                     for key in s.rooms:
                         if key not in rooms:

@@ -158,7 +158,7 @@ def test_paper(sample, sandbox):
 
 def test_library():
     m = cad.load_library()
-    assert m["blocks"] >= 76
+    assert m["blocks"] >= 80
     rows = cad.search("", limit=150)["items"]
     assert len({b["id"] for b in rows}) == len(rows)
     assert sum(r["dynamic"] for r in rows) >= 26

@@ -1,0 +1,53 @@
+{
+  "rows": [
+    {
+      "position": "ЭОМ:8",
+      "name": "Рамка",
+      "asset": "assembly-A/frame",
+      "quantity": 1
+    },
+    {
+      "position": "СКС:ref-1",
+      "name": "Рамка",
+      "asset": "assembly-A/frame",
+      "delivery": "other",
+      "accounted_in": "ЭОМ:8",
+      "note": "Т. 2, ЭОМ.СО, поз. 8, 1 шт."
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "Двери и сигнал разблокировки",
+      "required_by": "СКУД, план",
+      "provided_by": "СПС, задание",
+      "required": [
+        "D1",
+        "D2",
+        "D3"
+      ],
+      "provided": [
+        "D1",
+        "D2"
+      ]
+    },
+    {
+      "name": "Присоединение к сети",
+      "required_by": "СКУД, контроллеры",
+      "provided_by": "СКС, порты",
+      "required": [
+        "A1",
+        "A2",
+        "A3"
+      ],
+      "capacity": 2
+    }
+  ],
+  "existing": [
+    {
+      "mark": "C1",
+      "evidence": "Обход, фото A",
+      "count": 2,
+      "location": "zone"
+    }
+  ]
+}

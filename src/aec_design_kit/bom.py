@@ -26,11 +26,67 @@ def duplicates(rows, issue):
     by_part = defaultdict(list)
     family = defaultdict(list)
     positions = Counter(norm(r.position) for r in rows)
+    by_position = {norm(r.position): r for r in rows}
+    linked = set()
+    for r in rows:
+        if r.delivery != "other":
+            if r.accounted_in:
+                issue(
+                    "DELIVERY_CONFLICT", r.position, "Ссылка на поставку другого тома при ином статусе"
+                )
+            continue
+        if not r.note:
+            issue("VOLUME_NOTE", r.position, "Укажите в примечании том и позицию или лист поставки")
+        if r.quantity:
+            issue("REFERENCE_QTY", r.position, "Перенесите справочное количество в примечание")
+        refs = r.accounted_in if isinstance(r.accounted_in, list) else [r.accounted_in]
+        keys = [norm(v) for v in refs if v]
+        printed = owner_keys(r.note)
+        if not keys:
+            issue(
+                "VOLUME_UNVERIFIED",
+                r.position,
+                "Нет ключа позиции. Проверить по документу " + r.note,
+                "review",
+            )
+            continue
+        if printed and set(keys) != {norm(v) for v in printed}:
+            issue(
+                "VOLUME_NOTE_MISMATCH",
+                r.position,
+                "Сверить напечатанные позиции и ключи в реестре",
+                "review",
+            )
+        if len(set(keys)) != len(keys):
+            issue("VOLUME_REPEAT", r.position, "Повтор позиции в перечне ссылок")
+        if len(keys) > 1 and r.asset:
+            issue("VOLUME_ASSET", r.position, "Один экземпляр отнесён к нескольким позициям")
+        for key in dict.fromkeys(keys):
+            target = by_position.get(key)
+            if not target:
+                issue(
+                    "VOLUME_UNVERIFIED",
+                    r.position,
+                    "Строка поставки не представлена для сверки " + key,
+                    "review",
+                )
+            elif positions[key] != 1 or target.delivery != "purchase" or target.quantity == 0:
+                issue("VOLUME_OWNER", r.position, "Требуется единственная позиция закупки " + key)
+            elif (r.asset and target.asset and norm(r.asset) != norm(target.asset)) or (
+                r.sku and target.sku and norm(r.sku) != norm(target.sku)
+            ):
+                issue(
+                    "VOLUME_MISMATCH",
+                    r.position,
+                    "Экземпляр или артикул расходится с " + target.position,
+                )
+            elif r.asset and norm(target.asset) == norm(r.asset) and len(keys) == 1:
+                linked.add(id(r))
     for key, count in positions.items():
         if count > 1:
             issue("POSITION_TWICE", key, "Повтор номера позиции")
     for r in rows:
-        if r.asset:
+        if r.asset and id(r) not in linked:
             by_asset[norm(r.asset)].append(r)
         if r.delivery != "purchase" or r.quantity == 0:
             continue
@@ -171,6 +227,7 @@ def bom(p, issue):
                     f"По комплектам {purchase[key]:g}, в спецификации {spec[key]:g}",
                 )
     return {
+        "references": [r.model_dump() for r in p.spec if r.delivery != "purchase"],
         "parts": parts,
         "totals": [
             {"manufacturer": m, "code_or_name": k, "unit": u, "quantity": round(v, 6)}
@@ -190,6 +247,20 @@ def p_lengths(p):
     }
 
 
+def owner_keys(note):
+    """Only explicit СО position lists. Ranges, caveats and sheet links need human review."""
+    pos = r"\d+(?:\.\d+)*"
+    qty = r"\d+(?:[.,]\d+)?"
+    match = re.fullmatch(
+        r"(?:(?:т\.|том)\s*\d+\s*,\s*)?([\w-]+)\.СО\s*,\s*поз\.\s*"
+        rf"({pos}(?:\s*,\s*{pos})*)"
+        rf"(?:\s+(?:{qty}(?:\s+и\s+{qty})*\s*(?:шт|м|компл)|общ(?:ие|ая|ий)))?\.?",
+        note,
+        flags=re.IGNORECASE,
+    )
+    return [f"{match[1]}:{n.strip()}" for n in match[2].split(",")] if match else []
+
+
 def import_spec(ref, pattern="СО_", prefix=""):
     """Read the nine-column native schedule, including unknown quantities."""
     from .model import Spec
@@ -204,18 +275,36 @@ def import_spec(ref, pattern="СО_", prefix=""):
             rows = tab["rows"]
             if not rows or len(rows[0]) != 9:
                 continue
+            mode = "purchase"
             for i, raw in enumerate(rows):
                 r = [(v or "").replace(chr(92) + "P", " ").strip() for v in raw]
-                if not r[0] or r[0].lower().startswith("поз") or r[:3] == ["1", "2", "3"]:
+                if len(r) != 9 or r[0].lower().startswith("поз") or r[:3] == ["1", "2", "3"]:
                     continue
                 refrow = f"{ref}/{layout['name']}/{tab['handle']}/{i + 1}"
-                if not r[1]:
+                if not r[0] and not any(r[2:]):
+                    title = norm(r[1].replace("\\L", "").replace("\\l", "").strip("{}"))
+                    if title.startswith(("учтено в друг", "учтено в смеж", "поставка по друг")):
+                        mode = "other"
+                    elif title.startswith("существующее оборудование"):
+                        mode = "existing"
+                    elif title:
+                        mode = "purchase"
+                    continue
+                links = owner_keys(r[8])
+                link = links[0] if len(links) == 1 else links or ""
+                delivery = mode
+                if mode == "purchase" and link and r[6] in ("", "—", "–", "-"):
+                    delivery = "other"
+                if not r[1] or (not r[0] and delivery == "purchase"):
                     skipped.append(refrow)
                     continue
+                index = r[0] or f"@{layout['name']}-{tab['handle']}-{i + 1}"
                 qty = r[6].replace(",", ".").replace(" ", "")
                 items.append(
                     Spec(
-                        position=prefix + r[0],
+                        position=prefix + index,
+                        delivery=delivery,
+                        accounted_in=link if delivery == "other" else "",
                         name=r[1],
                         key=r[1] + " " + r[2] if not r[3] else "",
                         manufacturer=r[4],

@@ -19,6 +19,9 @@ files = [
         "native/Commands.cs",
         "native/DesignKit.csproj",
         "skills/aec-design-kit/SKILL.md",
+        "skills/aec-design-security-systems/SKILL.md",
+        "skills/aec-design-security-systems/agents/openai.yaml",
+        "examples/coordination.json",
     ]
 ]
 for pattern in [
@@ -37,7 +40,7 @@ for pattern in [
     "library/CATALOG.md",
 ]:
     files.extend(root.glob(pattern))
-for name in ["eom-control", "eom-power", "sks-plan", "sks-equipment"]:
+for name in ["eom-control", "eom-power", "sks-plan", "sks-equipment", "security-plan"]:
     p = root / "library" / (name + ".dwg")
     meta = p.with_suffix(".json")
     data = json.loads(meta.read_text("utf8"))

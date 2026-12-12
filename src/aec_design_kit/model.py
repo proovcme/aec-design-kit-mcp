@@ -151,9 +151,34 @@ class Spec(Strict):
     quantity: NonNegativeFloat | None = None
     asset: str = ""
     delivery: Literal["purchase", "in_kit", "existing", "other"] = "purchase"
+    accounted_in: str | list[Key] = Field(
+        default="",
+        description="For other, exact position or list of positions of the owning rows in the combined schedule, e.g. СКС:9. Keep the printed volume reference in note.",
+    )
     reference: str = ""
     note: str = ""
     quantity_text: str = ""
+
+
+class SurveyMark(Strict):
+    """Existing equipment observed on this plan. A zone has no inferred mounting coordinates."""
+
+    mark: Key
+    evidence: str = ""
+    location: Literal["zone", "measured"] = "zone"
+    count: PositiveInt = 1
+    label: Key = "сущ."
+
+
+class Interface(Strict):
+    """One connection obligation per endpoint, shared by two discipline documents."""
+
+    name: Key
+    required_by: Key
+    provided_by: Key
+    required: list[Key] = Field(min_length=1)
+    provided: list[Key] | None = None
+    capacity: int | None = Field(default=None, ge=0)
 
 
 class Sheet(Strict):
@@ -169,6 +194,10 @@ class Sheet(Strict):
     region_mm: tuple[float, float, float, float] | None = None
     exclude_mm: list[tuple[float, float, float, float]] = []
     legend_text: Key = "Экспликация помещений"
+    existing: list[SurveyMark] = Field(
+        default_factory=list,
+        description="Survey marks on this plan, including grouped observations. Match labels inside region_mm, outside exclude_mm.",
+    )
 
 
 class Basis(Strict):

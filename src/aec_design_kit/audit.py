@@ -44,7 +44,14 @@ def run(p):
             issue("ROOM_CONFLICT", r.id, "Один номер у нескольких помещений на одном этаже")
     nodes = {n.id: n for n in p.nodes if n.phase != "remove"}
     sheets = {s.id for s in p.sheets}
+    plan_ids = {s.id for s in p.sheets if s.kind == "plan"}
     for n in nodes.values():
+        if (
+            n.phase in ("existing", "reuse", "relocate")
+            and n.kind != "junction"
+            and not plan_ids.intersection(n.issue_sheets)
+        ):
+            issue("EXISTING_PLAN", n.id, "Для существующего оборудования не указан план", "review")
         if n.kind == "source" and not (n.confirmed and n.evidence):
             issue("SOURCE_UNVERIFIED", n.id, "Место или назначение источника не подтверждено", "review")
         if n.required_room and n.required_room != n.room:
