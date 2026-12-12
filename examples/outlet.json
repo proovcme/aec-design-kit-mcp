@@ -1,0 +1,24 @@
+{
+  "title": "Учебная двухпортовая розетка",
+  "discipline": "СКС",
+  "evidence": "Учебные условные артикулы",
+  "parts": [
+    {
+      "name": "Модуль",
+      "sku": "DEMO-M",
+      "qty": 2,
+      "identity": "modules"
+    },
+    {
+      "name": "Рамка",
+      "sku": "DEMO-F",
+      "identity": "frame"
+    },
+    {
+      "name": "Монтажная коробка",
+      "sku": "DEMO-B",
+      "supply": "in_kit",
+      "identity": "base"
+    }
+  ]
+}

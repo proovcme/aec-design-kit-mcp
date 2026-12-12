@@ -1,0 +1,56 @@
+"""Build the portable source kit from an explicit set of deliverables."""
+
+import json
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from aec_design_kit import storage
+
+root = storage.REPO
+files = [
+    root / i
+    for i in [
+        "README.md",
+        "pyproject.toml",
+        "uv.lock",
+        ".python-version",
+        ".gitignore",
+        ".gitattributes",
+        "native/Commands.cs",
+        "native/DesignKit.csproj",
+        "skills/aec-design-kit/SKILL.md",
+    ]
+]
+for pattern in [
+    "src/aec_design_kit/*.py",
+    "src/aec_design_kit/aliases.json",
+    "src/sp_mcp/*.py",
+    "src/equipment_catalog_mcp/*.py",
+    "licenses/sp-mcp.txt",
+    "THIRD_PARTY.md",
+    "tests/*.py",
+    "tests/catalog/*.py",
+    "tests/sp/*.py",
+    "scripts/*.py",
+    "examples/office.json",
+    "examples/outlet.json",
+    "library/CATALOG.md",
+]:
+    files.extend(root.glob(pattern))
+for name in ["eom-control", "eom-power", "sks-plan", "sks-equipment"]:
+    p = root / "library" / (name + ".dwg")
+    meta = p.with_suffix(".json")
+    data = json.loads(meta.read_text("utf8"))
+    if storage.sha(p) != data["sha256"]:
+        raise ValueError(p.name)
+    files.extend([meta, p])
+out = root / "dist" / "aec-design-kit-mcp.zip"
+out.parent.mkdir(exist_ok=True)
+with ZipFile(out, "w", compression=ZIP_DEFLATED) as z:
+    for f in sorted(files):
+        if not f.is_file() or f.is_symlink():
+            raise FileNotFoundError(f)
+        z.write(f, Path("aec-design-kit-mcp") / f.relative_to(root))
+with ZipFile(out) as z:
+    assert z.testzip() is None
+print(out, len(files), storage.sha(out))

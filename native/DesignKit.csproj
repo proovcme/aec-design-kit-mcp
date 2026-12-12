@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net481</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <AutoCADHome Condition="'$(AutoCADHome)' == ''">C:\Program Files\Autodesk\AutoCAD 2024</AutoCADHome>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="AcCoreMgd" HintPath="$(AutoCADHome)\AcCoreMgd.dll" Private="false" />
+    <Reference Include="AcDbMgd" HintPath="$(AutoCADHome)\AcDbMgd.dll" Private="false" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,190 @@
+{
+  "title": "Учебный пример. Офис",
+  "coordinate_basis": "Локальные координаты в мм",
+  "basis": [
+    {
+      "kind": "internal",
+      "citation": "Условные значения для тестов",
+      "confirmed": true
+    }
+  ],
+  "rooms": [
+    {
+      "id": "A",
+      "building": "A",
+      "level": "1",
+      "name": "Office",
+      "number": "101",
+      "scope": "in",
+      "evidence": "План учебного примера",
+      "boundary": [
+        [
+          0,
+          0
+        ],
+        [
+          6000,
+          0
+        ],
+        [
+          6000,
+          4000
+        ],
+        [
+          0,
+          4000
+        ]
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "id": "S1",
+      "kind": "source",
+      "system": "СКС",
+      "point": [
+        1000,
+        1000,
+        0
+      ],
+      "room": "A",
+      "required_room": "A",
+      "confirmed": true,
+      "evidence": "Учебный план",
+      "connection_limit": 2,
+      "bbox": [
+        800,
+        800,
+        0,
+        1200,
+        1200,
+        2100
+      ],
+      "clearance": [
+        800,
+        1200,
+        0,
+        1200,
+        2100,
+        2100
+      ]
+    },
+    {
+      "id": "J1",
+      "kind": "junction",
+      "system": "СКС",
+      "point": [
+        3000,
+        1000,
+        0
+      ]
+    },
+    {
+      "id": "T1",
+      "kind": "terminal",
+      "system": "СКС",
+      "point": [
+        3000,
+        3000,
+        0
+      ],
+      "room": "A",
+      "asset": "T1",
+      "assembly": {
+        "name": "outlet-demo",
+        "revision": 1
+      },
+      "issue_sheets": [
+        "01"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "E1",
+      "kind": "tray",
+      "system": "СКС",
+      "start": "S1",
+      "end": "J1",
+      "width_mm": 100,
+      "height_mm": 50,
+      "headroom_mm": 90,
+      "hardware_mm": 10,
+      "usable_mm2": 4000,
+      "max_fill_pct": 40,
+      "basis": "Учебное условие"
+    },
+    {
+      "id": "E2",
+      "kind": "conduit",
+      "system": "СКС",
+      "start": "J1",
+      "end": "T1"
+    }
+  ],
+  "links": [
+    {
+      "id": "L1",
+      "source": "S1",
+      "source_port": "PP/1",
+      "target": "T1",
+      "cable": "Учебный кабель",
+      "diameter_mm": 6,
+      "via_edges": [
+        "E1",
+        "E2"
+      ],
+      "allowance_m": 1,
+      "cut_extra_pct": 5,
+      "max_length_m": 20,
+      "evidence": "Учебное условие"
+    },
+    {
+      "id": "L2",
+      "source": "S1",
+      "source_port": "PP/2",
+      "target": "T1",
+      "cable": "Учебный кабель",
+      "diameter_mm": 6,
+      "via_edges": [
+        "E1",
+        "E2"
+      ],
+      "allowance_m": 1,
+      "cut_extra_pct": 5,
+      "max_length_m": 20,
+      "evidence": "Учебное условие"
+    }
+  ],
+  "sheets": [
+    {
+      "id": "01",
+      "kind": "plan",
+      "rooms": [
+        "A"
+      ],
+      "legend_text": "Rooms",
+      "region_mm": [
+        10,
+        10,
+        140,
+        130
+      ]
+    }
+  ],
+  "spec": [
+    {
+      "position": "1",
+      "name": "Модуль",
+      "sku": "DEMO-M",
+      "quantity": 2
+    },
+    {
+      "position": "2",
+      "name": "Рамка",
+      "sku": "DEMO-F",
+      "quantity": 1
+    }
+  ],
+  "compare_purchase": true
+}
