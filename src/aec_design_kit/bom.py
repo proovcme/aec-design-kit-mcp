@@ -146,7 +146,7 @@ def assembly_checks(a):
     return a
 
 
-def bom(p, issue):
+def bom(p, issue, journal=()):
     duplicates(p.spec, issue)
     lengths = p_lengths(p)
     purchase = defaultdict(float)
@@ -213,6 +213,27 @@ def bom(p, issue):
                     "evidence": r.evidence or a.evidence,
                 }
             )
+    links = {r.id: r for r in p.links}
+    for line in journal:
+        stock = links[line["id"]].stock
+        if not stock or not line["cut_m"]:
+            continue
+        key = (norm(stock.manufacturer), norm(stock.sku), "м")
+        purchase[key] += line["cut_m"]
+        parts.append(
+            {
+                "owner": line["id"],
+                "assembly": "",
+                "revision": None,
+                "part": line["cable"],
+                "sku": stock.sku,
+                "unit": "м",
+                "manufacturer": stock.manufacturer,
+                "qty": line["cut_m"],
+                "supply": "purchase",
+                "evidence": links[line["id"]].evidence,
+            }
+        )
     if p.compare_purchase:
         spec = defaultdict(float)
         for r in p.spec:
@@ -285,7 +306,7 @@ def import_spec(ref, pattern="СО_", prefix=""):
                     title = norm(r[1].replace("\\L", "").replace("\\l", "").strip("{}"))
                     if title.startswith(("учтено в друг", "учтено в смеж", "поставка по друг")):
                         mode = "other"
-                    elif title.startswith("существующее оборудование"):
+                    elif title.startswith(("существующее оборудование", "повторное использование")):
                         mode = "existing"
                     elif title:
                         mode = "purchase"
@@ -293,6 +314,8 @@ def import_spec(ref, pattern="СО_", prefix=""):
                 links = owner_keys(r[8])
                 link = links[0] if len(links) == 1 else links or ""
                 delivery = mode
+                if mode == "purchase" and norm(r[8]).strip(".") == "повторное использование":
+                    delivery = "existing"
                 if mode == "purchase" and link and r[6] in ("", "—", "–", "-"):
                     delivery = "other"
                 if not r[1] or (not r[0] and delivery == "purchase"):

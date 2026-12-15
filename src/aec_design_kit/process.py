@@ -26,7 +26,7 @@ Stage = Literal[
     "documents",
     "review",
 ]
-Discipline = Literal["ЭОМ", "СКС", "СОТ", "СКУД"]
+Discipline = Literal["ЭОМ", "СКС", "СОТ", "СКУД", "СПС", "СОУЭ", "СПЗ", "АР", "ОВ", "ВК"]
 Text = Annotated[str, Field(min_length=1, max_length=1500)]
 # Sizing uses actual route geometry. Avoid a dependency cycle with routing.
 DEPS = {
@@ -111,7 +111,19 @@ def _inputs(data, coordination, pdf):
         "links": data["links"],
     }
     return {
-        "inputs": [data[k] for k in ("title", "coordinate_basis", "tolerance_mm", "basis")],
+        "inputs": [
+            data[k]
+            for k in (
+                "title",
+                "coordinate_basis",
+                "tolerance_mm",
+                "basis",
+                "network_not_applicable",
+                "purchase_not_applicable",
+                "architecture_not_applicable",
+                "tie_ins_not_applicable",
+            )
+        ],
         "scope": [
             data["rooms"],
             pick("nodes", "phase asset room required_room confirmed evidence", non_joint),
@@ -124,10 +136,10 @@ def _inputs(data, coordination, pdf):
             pick("links", "cable diameter_mm"),
         ],
         "sizing": geometry,
-        "routes": [geometry, pick("nodes", "kind system phase room bbox clearance")],
+        "routes": [geometry, data["obstacles"], pick("nodes", "kind system phase room bbox clearance")],
         "details": pick("nodes", "bbox clearance"),
         "schedule": [data["spec"], data["compare_purchase"]],
-        "coordination": coordination,
+        "coordination": [coordination, data["tie_ins"], data["assignments"]],
         "documents": [
             data["sheets"],
             pdf,
@@ -138,8 +150,14 @@ def _inputs(data, coordination, pdf):
 
 
 def _owner(code):
-    if code == "BASIS":
+    if code in ("BASIS", "INPUT_CHECK"):
         return "inputs"
+    if code.startswith("REQUIREMENT_"):
+        return "review"
+    if code in ("TASK_CHECK", "TIE_CHECK"):
+        return "coordination"
+    if code == "PASSPORT_MISSING":
+        return "equipment"
     if code in {"ROOM_CONFLICT", "ROOM_SCOPE", "SOURCE_UNVERIFIED", "OUT_OF_SCOPE"}:
         return "scope"
     if code in {"KIT_MISSING", "KIT_DUPLICATE", "PART_CODE"}:
@@ -150,6 +168,7 @@ def _owner(code):
         "OVERFILL",
         "FILL_UNKNOWN",
         "FILL_BASIS",
+        "FILL_RETAINED",
         "PORT_CAPACITY",
     }:
         return "sizing"
@@ -169,6 +188,11 @@ def _owner(code):
         "FIXING",
         "VERTICAL_REVIEW",
         "TRAY_CLASH",
+        "TRAY_OBSTACLE",
+        "EQUIPMENT_OBSTACLE",
+        "ACCESS_OBSTACLE",
+        "ROUTE_OBSTACLE",
+        "ROUTE_ENVELOPE",
         "NO_SOURCE",
         "ORPHAN_ROUTE",
         "LINK_ENDPOINT",
@@ -186,6 +210,8 @@ def _owner(code):
         "ASSET_TWICE",
         "UNIT_CONFLICT",
         "STOCK_UNKNOWN",
+        "CABLE_STOCK",
+        "REUSE_CHECK",
         "BOM_MISMATCH",
     }:
         return "schedule"
@@ -235,6 +261,32 @@ def evaluate(
                 "message": "Укажите применимые нормативные основания с проверенной редакцией.",
             }
         )
+    checks = [
+        (
+            not any(b.kind == "brief" and b.confirmed and b.clauses for b in model.basis),
+            "BRIEF_REQUIRED",
+            "Зарегистрируйте ТЗ и распределение пунктов по томам.",
+        ),
+        (
+            not model.architecture_not_applicable
+            and not any(b.kind in ("architecture", "model") and b.confirmed for b in model.basis),
+            "ARCH_REQUIRED",
+            "Проверьте архитектурную основу или обоснуйте её неприменимость.",
+        ),
+        (
+            not model.tie_ins and not model.tie_ins_not_applicable,
+            "TIE_REQUIRED",
+            "Укажите существующие подключения или обоснуйте их отсутствие.",
+        ),
+        (
+            any(not r["documents"] for r in audit["passports"]),
+            "PASSPORT_REQUIRED",
+            "Не все изделия с артикулами сверены с документами изготовителя.",
+        ),
+    ]
+    for missing, code, message in checks:
+        if missing:
+            findings["review"].append({"code": code, "message": message})
     stages = {}
     signatures = {}
     changed_pdfs = []
@@ -295,6 +347,9 @@ def evaluate(
         "design_revision": revision,
         "preview": preview,
         "audit": audit["status"],
+        "registers": {
+            k: len(audit[k]) for k in ("sources", "requirements", "passports", "tie_ins", "assignments")
+        },
         "stages": stages,
         "next": [k for k, r in stages.items() if not r["waiting_for"] and r["status"] != "recorded"],
         "changed_pdfs": changed_pdfs,

@@ -6,14 +6,16 @@ import pytest
 from pydantic import ValidationError
 
 from aec_design_kit import storage
-from aec_design_kit.model import Project
+from aec_design_kit.model import Assembly, Project
 from aec_design_kit.process import Coordination, Decision, Discipline, Stage
 from aec_design_kit.server import (
+    kit_check,
     kit_design_process,
     kit_design_review,
     kit_design_update,
     kit_inventory,
     kit_record,
+    kit_save_assembly,
     kit_save_project,
 )
 
@@ -55,14 +57,68 @@ def connections(provided):
     )
 
 
+def sign(sample):
+    rows = kit_check(project=Project.model_validate(sample), section="requirements")["items"]
+    for r, check in zip(sample["requirements"], rows, strict=True):
+        assert check["actual"] == 2
+        r.update(reviewed_for=check["signature"], decision="verified")
+
+
 @pytest.fixture
 def complete(sample, sandbox):
     path = sandbox / "test.pdf"
     print_sheet(path)
     sample["sheets"][0].update(pdf=str(path), page=1, size_mm=[210, 297])
-    sample["basis"].append(
-        dict(kind="standard", citation="Учебное условие", revision="Тест 1", confirmed=True)
+    example = storage.read("assembly", "outlet-demo")["data"]
+    for row in example["parts"] + sample["spec"]:
+        row["manufacturer"] = "Demo"
+    kit_save_assembly("outlet-demo", Assembly.model_validate(example), 1)
+    sample["nodes"][-1]["assembly"]["revision"] = 2
+    sample["basis"].extend(
+        [
+            dict(
+                kind="standard",
+                citation="Учебное условие",
+                revision="Тест 1",
+                confirmed=True,
+                as_of="2025-01-01",
+                status_as_of="confirmed",
+                status_evidence="Учебная карточка",
+                applicability="Пример",
+                snapshot_id="demo",
+                clauses={"1": ["Том"]},
+            ),
+            dict(kind="architecture", citation="План", revision="1", confirmed=True),
+            dict(
+                kind="brief", citation="Задание", revision="2", confirmed=True, clauses={"2": ["Том"]}
+            ),
+            dict(
+                kind="manufacturer",
+                citation="Паспорт",
+                revision="1",
+                confirmed=True,
+                url="https://example.invalid/demo",
+                locator="стр. 1, комплект",
+                products=[["Demo", "DEMO-M"], ["Demo", "DEMO-F"]],
+            ),
+        ]
     )
+    sample["tie_ins_not_applicable"] = "Отдельная учебная система"
+    sample["requirements"] = [
+        dict(
+            id=k,
+            source=b,
+            clause=k,
+            volume="Том",
+            criterion="Две линии",
+            solution="L1, L2",
+            sheets=["01"],
+            evidence="План, гнёзда",
+            metric=dict(kind="link_count", refs=["L1", "L2"], unit="шт.", minimum=2),
+        )
+        for k, b in [("1", "Учебное условие"), ("2", "Задание")]
+    ]
+    sign(sample)
     save(sample)
     result = kit_design_update(
         "test", 1, 0, [entry(k) for k in get_args(Stage)], connections(["T1"]), False
@@ -169,8 +225,11 @@ def test_change_document_in_place(complete):
     assert res["changed_pdfs"] == ["01"]
     assert res["project_revision"] == 1 and res["design_revision"] == 1
     assert stale(res) == ["documents", "review"]
-    assert res["audit"] == "checks_passed" and res["status"] == "needs_work"
-    res = kit_design_update("test", 1, 1, [entry("documents"), entry("review")], preview=False)
+    assert res["audit"] == "review" and res["status"] == "needs_work"
+    assert "recheck" in kit_check(name="test", section="requirements")["items"][0]["flags"]
+    sign(complete)
+    save(complete, 1)
+    res = kit_design_update("test", 2, 1, [entry("documents"), entry("review")], preview=False)
     assert res["status"] == "ready_for_human_review" and not res["changed_pdfs"]
 
 
@@ -211,3 +270,121 @@ def test_excess_length_blocks_check(complete):
     assert res["next"] == ["sizing"]
     assert res["status"] == "needs_work"
     assert res["stages"]["sizing"]["findings"][0]["code"] == "LENGTH_LIMIT"
+
+
+def test_brief_across_volumes_and_missing_index(complete):
+    complete["basis"][3]["clauses"]["2"].append("Дополнение")
+
+    def report():
+        return kit_check(project=Project.model_validate(complete), section="requirements")["items"]
+
+    assert report()[0]["status"] == "missing" and report()[0]["volume"] == "Дополнение"
+    r = complete["requirements"][0]
+    r.update(metric=dict(kind="room_area_m2", minimum=25, refs=["A"], unit="м²"))
+    assert report()[1]["actual"] == 24 and "outside" in report()[1]["flags"]
+    r["metric"] = dict(kind="purchase_qty", minimum=1, refs=["1"], unit="м")
+    assert report()[1]["actual"] is None
+    r["metric"]["unit"] = "шт."
+    assert report()[1]["actual"] == 2
+    complete["requirements"].append(dict(r, id="another"))
+    assert "duplicate" in report()[1]["flags"]
+
+
+def test_input_replacement_and_product_variant(complete, sandbox):
+    from aec_design_kit.storage import sha
+
+    path = sandbox / "brief.txt"
+    path.write_text("version 1")
+    complete["basis"][3].update(file=str(path), sha256=sha(path))
+    sign(complete)
+    save(complete, 1)
+    assert not kit_check(name="test", section="sources")["items"][3]["flags"]
+    path.write_text("version 2")
+    assert "changed" in kit_check(name="test", section="sources")["items"][3]["flags"]
+    assert "source" in kit_check(name="test", section="requirements")["items"][1]["flags"]
+    assert kit_design_review("test")["stages"]["inputs"]["finding_count"]
+    complete["basis"][-1]["products"][0][1] = "DEMO-M2"
+    docs = kit_check(project=Project.model_validate(complete), section="passports")["items"]
+    assert [r["sku"] for r in docs if not r["documents"]] == ["DEMO-M"]
+
+
+def test_tie_ins_shared_capacity_and_location(complete):
+    complete.pop("tie_ins_not_applicable")
+    complete["basis"].append(dict(kind="survey", citation="Field", revision="1", confirmed=True))
+    a = dict(
+        id="A",
+        system="ОВ",
+        asset="duct",
+        network_source="Field",
+        architecture_source="План",
+        room="A",
+        sheet="01",
+        observed=[2000, 3000, 3500],
+        proposed=[2000, 3000, 3500],
+        evidence="drawing",
+        unit="л/с",
+        capacity=9,
+        occupied=2,
+        demand=4,
+        compatible=True,
+    )
+    complete["tie_ins"] = [a]
+
+    def report():
+        return kit_check(project=Project.model_validate(complete), section="tie_ins")["items"]
+
+    assert report()[0]["remaining"] == 3 and not report()[0]["flags"]
+    complete["tie_ins"].append(dict(a, id="B", proposed=[7000, 3000, 3500]))
+    assert report()[0]["remaining"] == -1
+    assert {"position", "outside", "shortage"} <= set(report()[1]["flags"])
+
+
+def test_assignments_exchange(complete):
+    import json
+
+    from aec_design_kit.server import kit_export_project
+
+    a = dict(
+        id="A",
+        revision="1",
+        sender="ОВ",
+        recipient="АР",
+        source="План",
+        function="отверстие",
+        required=["D"],
+        instruction="Проём",
+        status="issued",
+        issued_on="2025-02-01",
+    )
+    complete["assignments"] = [a]
+    save(complete, 1)
+    folder = Path(kit_export_project("test")["directory"])
+    sent = json.loads((folder / "assignments.json").read_text("utf8"))
+    a.update(
+        status="checked",
+        received_on="2025-02-02",
+        response_to=sent[0]["signature"],
+        provided=["D"],
+        result_sheets=["01"],
+        response="Принято",
+        check="Проверено по плану",
+    )
+
+    def checks():
+        return kit_check(project=Project.model_validate(complete), section="assignments")["items"]
+
+    assert not checks()[0]["flags"]
+    a.update(revision="2", instruction="Больше", required=["E"])
+    assert "revision" in checks()[0]["flags"] and checks()[0]["missing"] == ["E"]
+    complete["assignments"].append(dict(a, id="B", sender="ВК"))
+    assert all("duplicate" in r["flags"] for r in checks())
+
+
+@pytest.mark.parametrize("status", ["unknown", "not_in_force", "conflict"])
+def test_standard_status_blocks_review(complete, status):
+    complete["basis"][1]["status_as_of"] = status
+    save(complete, 1)
+    report = kit_design_review("test")
+    assert report["status"] == "needs_work"
+    assert report["stages"]["inputs"]["findings"][0]["code"] == "INPUT_CHECK"
+    assert "source" in kit_check(name="test", section="requirements")["items"][0]["flags"]

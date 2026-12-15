@@ -95,8 +95,19 @@ def export(record):
     d = export_dir()
     for name, value in [("project", record), ("audit", report), ("uvyazka-draft", graph(p))]:
         (d / (name + ".json")).write_text(canonical(value), encoding="utf-8")
-    for key in ("findings", "journal", "routes", "sheets"):
+    for key in (
+        "findings",
+        "journal",
+        "routes",
+        "sheets",
+        "requirements",
+        "tie_ins",
+        "assignments",
+        "sources",
+        "passports",
+    ):
         write_csv(d / (key + ".csv"), report[key])
+    (d / "assignments.json").write_text(canonical(report["assignments"]), encoding="utf-8")
     for key in ("parts", "totals", "references"):
         write_csv(d / (key + ".csv"), report["bom"][key])
     write_csv(
@@ -124,7 +135,21 @@ def diff(a, b):
         right = {r.get("id", r.get("position")): r for r in b["data"][key]}
         return sorted(i for i in set(left) | set(right) if left.get(i) != right.get(i))
 
-    out = {k: changed(k) for k in ("rooms", "nodes", "edges", "links", "spec", "sheets")}
+    out = {
+        k: changed(k)
+        for k in (
+            "rooms",
+            "nodes",
+            "edges",
+            "links",
+            "spec",
+            "sheets",
+            "obstacles",
+            "requirements",
+            "tie_ins",
+            "assignments",
+        )
+    }
     room = set(out["rooms"])
     node = set(out["nodes"])
     edge = set(out["edges"])
@@ -150,9 +175,23 @@ def diff(a, b):
                 edge and sh["kind"] in ("plan", "schedule", "diagram")
             ):
                 sheets.add(sh["id"])
-    full = any(
+    if cables:
+        for item in (a, b):
+            sheets.update(
+                s["id"] for s in item["data"]["sheets"] if s["kind"] in ("plan", "diagram", "schedule")
+            )
+    full = any(out[k] for k in ("obstacles", "requirements", "tie_ins", "assignments")) or any(
         a["data"][k] != b["data"][k]
-        for k in ("basis", "coordinate_basis", "tolerance_mm", "compare_purchase")
+        for k in (
+            "basis",
+            "coordinate_basis",
+            "tolerance_mm",
+            "compare_purchase",
+            "network_not_applicable",
+            "purchase_not_applicable",
+            "architecture_not_applicable",
+            "tie_ins_not_applicable",
+        )
     )
     if full:
         for item in (a, b):

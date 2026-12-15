@@ -19,6 +19,7 @@ files = [
         "native/Commands.cs",
         "native/DesignKit.csproj",
         "skills/aec-design-kit/SKILL.md",
+        "skills/aec-design-kit/references/design-tools.md",
         "skills/aec-design-security-systems/SKILL.md",
         "skills/aec-design-security-systems/agents/openai.yaml",
         "skills/aec-engineering-design-process/SKILL.md",

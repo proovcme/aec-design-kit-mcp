@@ -20,15 +20,82 @@ def test_stdio(sandbox):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             names = {t.name for t in (await session.list_tools()).tools}
-            assert len(names) == 52
+            assert len(names) == 59
             assert len([n for n in names if n.startswith("sp_")]) == 18
-            assert len([n for n in names if n.startswith("kit_")]) == 24
+            assert len([n for n in names if n.startswith("kit_")]) == 31
 
             async def call(tool, **args):
                 r = await session.call_tool(tool, args)
                 assert not r.isError, str(r.content)[:500]
                 return r.structuredContent
 
+            assert len((await call("kit_design_process"))["profiles"]) == 10
+            assert (
+                await call(
+                    "kit_compare_options",
+                    criteria=[dict(id="width", unit="mm", maximum=20, evidence="demo")],
+                    options=[
+                        dict(
+                            id="A",
+                            parameters={
+                                "width": dict(value=19, unit="mm", confirmed=True, evidence="demo")
+                            },
+                        )
+                    ],
+                )
+            )["shortlist"] == ["A"]
+            assert (
+                await call(
+                    "kit_plan_cable",
+                    lines=[
+                        dict(
+                            id="L",
+                            target="T",
+                            required_m=10,
+                            cut_m=10,
+                            stock=dict(manufacturer="D", sku="D", reel_m=50),
+                        )
+                    ],
+                )
+            )["confirmed_m"] == 10
+            assert (
+                await call(
+                    "kit_route_options",
+                    source="A",
+                    target="B",
+                    allowance_m=0,
+                    corridors=[
+                        dict(
+                            id="e",
+                            start="A",
+                            end="B",
+                            phase="new",
+                            available=True,
+                            length_m=2,
+                            evidence="demo",
+                        )
+                    ],
+                )
+            )["options"][0]["new_m"] == 2
+            assert (
+                await call(
+                    "kit_check_capacity", pools=[dict(id="P", first=1, last=2, allocations={"A": [1]})]
+                )
+            )["review_required"]
+            assert (
+                await call(
+                    "kit_check_coverage",
+                    zones=[
+                        dict(
+                            id="A",
+                            boundary=[[0, 0], [1, 0], [0, 1]],
+                            points={},
+                            radius_mm=2,
+                            multiplicity=1,
+                        )
+                    ],
+                )
+            )["review_required"]
             vendors = (await call("list_vendors"))["result"]
             assert len(vendors) >= 19
             assert {"dkc", "systeme-electric"} <= {v["id"] for v in vendors}

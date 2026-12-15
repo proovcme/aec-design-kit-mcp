@@ -7,7 +7,7 @@ from threading import Event, Thread
 from typing import Annotated, Any, Literal
 
 from mcp.server.fastmcp import FastMCP
-from pydantic import Field
+from pydantic import Field, NonNegativeFloat, PositiveFloat
 
 from equipment_catalog_mcp import server as catalog
 from equipment_catalog_mcp.monitor import run_worker
@@ -18,10 +18,16 @@ from . import cad
 from . import storage as store
 from .audit import run
 from .bom import assembly_checks, duplicates, import_spec, norm
+from .cables import Cut, plan
+from .capacity import AddressPool, FieldZone, LoadGroup, capacity, coverage
 from .exchange import diff, export
 from .interfaces import compare_interfaces
 from .model import Assembly, Interface, Placement, Project, Spec
+from .passport import find_passport
+from .paths import Corridor, paths
 from .process import Coordination, Decision, Discipline, Stage, evaluate, process
+from .selection import Alternative, Criterion, compare
+from .trace import incoming
 
 mcp = FastMCP(
     "aec-design-kit",
@@ -33,8 +39,33 @@ mcp = FastMCP(
 Limit = Annotated[int, Field(ge=1, le=200)]
 Offset = Annotated[int, Field(ge=0)]
 Record = Literal["project", "assembly", "design"]
-Section = Literal["rooms", "nodes", "edges", "links", "spec", "sheets", "basis"]
-Result = Literal["findings", "journal", "routes", "sheets", "parts", "totals", "references"]
+Section = Literal[
+    "rooms",
+    "nodes",
+    "edges",
+    "links",
+    "spec",
+    "sheets",
+    "basis",
+    "obstacles",
+    "requirements",
+    "tie_ins",
+    "assignments",
+]
+Result = Literal[
+    "findings",
+    "journal",
+    "routes",
+    "sheets",
+    "parts",
+    "totals",
+    "references",
+    "requirements",
+    "tie_ins",
+    "assignments",
+    "sources",
+    "passports",
+]
 
 
 @mcp.tool()
@@ -63,6 +94,83 @@ def kit_design_process(
 ) -> dict[str, Any]:
     """Методика проектирования по этапам и разделам. Входы, алгоритм выбора, результат, критерий и куда вернуться при замечании. Работает до создания проекта."""
     return process(discipline, stage)
+
+
+@mcp.tool()
+def kit_find_passport(
+    vendor: str,
+    sku: str,
+    files: Annotated[list[str], Field(max_length=20)] | None = None,
+    online: bool = True,
+) -> dict[str, Any]:
+    """Найти документы по точному артикулу на сайте изготовителя и страницы в локальных PDF. Для проверки только по файлам задайте online=false. Для сетевого PDF используйте search_vendor_pdf. Источники требуют проверки."""
+    return find_passport(vendor, sku, files or [], online)
+
+
+@mcp.tool()
+def kit_exchange_assignments(
+    name: str, expected_revision: int, path: str, preview: bool = True
+) -> dict[str, Any]:
+    """Принять локальный assignments.json с выданными заданиями или ответами. Сверить редакцию, исходник и адресатов. Весь пакет проверяется до записи. Проверку исполнения фиксируют отдельно. Внешней отправки нет."""
+    current = store.read("project", name)
+    if current["revision"] != expected_revision:
+        raise ValueError("Прочитайте текущую версию")
+    packet = json.loads(store.source(path, ".json").read_text("utf-8-sig"))
+    changes = incoming(Project.model_validate(current["data"]), packet)
+    result = kit_edit_project(name, expected_revision, "assignments", changes, preview=preview)
+    return {
+        **result,
+        "tasks": [
+            {
+                "id": r["id"],
+                "revision": r["revision"],
+                "sender": r["sender"],
+                "recipient": r["recipient"],
+                "status": r["status"],
+            }
+            for r in changes
+        ],
+    }
+
+
+@mcp.tool()
+def kit_compare_options(criteria: list[Criterion], options: list[Alternative]) -> dict[str, Any]:
+    """Сравнить решения, оборудование или схемы по критериям проекта. Проверить ограничения, единицы и подтверждения, выделить варианты без ухудшения остальных целей. Строковые числа заранее привести к числам."""
+    return compare(criteria, options)
+
+
+@mcp.tool()
+def kit_route_options(
+    corridors: list[Corridor],
+    source: str,
+    target: str,
+    allowance_m: NonNegativeFloat,
+    limit_m: PositiveFloat | None = None,
+    demand: PositiveFloat | None = None,
+    unit: str = "",
+) -> dict[str, Any]:
+    """Найти варианты одного пути по допустимым коридорам. Задайте реальные длины в метрах и надбавку. При demand укажите единицу unit и свободную ёмкость remaining каждого участка в той же единице. Участки без подтверждения исключаются."""
+    return paths(corridors, source, target, allowance_m, limit_m, demand, unit)
+
+
+@mcp.tool()
+def kit_plan_cable(lines: list[Cut]) -> dict[str, Any]:
+    """Проверить назначения линий по ИД и выполнить общий раскрой целыми метрами по производителю, артикулу, таре и партии. Передайте все разделы вместе. Отдельно вернуть расчёт с подтверждёнными вычетами и сценарий с кандидатами."""
+    return plan(lines)
+
+
+@mcp.tool()
+def kit_check_capacity(
+    pools: list[AddressPool] | None = None, groups: list[LoadGroup] | None = None
+) -> dict[str, Any]:
+    """Проверить общие диапазоны адресов и суммы нагрузок в заданных режимах. Учитывать занятое один раз. Неизвестный остаток не равен нулю. Группа объединяет ограничения одного ресурса в одной единице."""
+    return capacity(pools or [], groups or [])
+
+
+@mcp.tool()
+def kit_check_coverage(zones: list[FieldZone]) -> dict[str, Any]:
+    """Проверить однократное или двойное геометрическое покрытие помещений кругами. Передавать отдельные зоны по уровням, координаты и расчётный радиус в мм, источник и требуемую кратность. Выдать площадь пробелов и контрольную точку."""
+    return coverage(zones)
 
 
 @mcp.tool()
@@ -256,6 +364,7 @@ def kit_record(
     if kind == "project":
         data = r["data"]
         if section:
+            data = Project.model_validate(data).model_dump(mode="json")
             r.update(
                 section=section, total=len(data[section]), data=data[section][offset : offset + limit]
             )
@@ -293,7 +402,7 @@ def kit_edit_project(
     old = store.read("project", name)
     if old["revision"] != expected_revision:
         raise ValueError("Прочитайте текущую версию")
-    data = old["data"]
+    data = Project.model_validate(old["data"]).model_dump(mode="json")
     key = {"spec": "position", "basis": "citation"}.get(section, "id")
     entries = {r[key]: r for r in data[section]}
     if len(entries) != len(data[section]):
@@ -328,7 +437,7 @@ def kit_check(
     offset: Offset = 0,
     limit: Limit = 40,
 ) -> dict[str, Any]:
-    """Проверить сохранённую версию или входной проект без записи. Вернуть замечания, трассы, КЖ, состав, закупку, справочные позиции (references) или проверку PDF с отметками существующего оборудования."""
+    """Проверить сохранённую версию или входной проект без записи. Вернуть замечания, трассы, КЖ, состав, закупку, справочные позиции (references) или проверку PDF. sources — исходники, requirements — сверка пунктов с томами, assignments — задания и ответы, tie_ins — привязки и ресурс существующих сетей, passports — документация по артикулу."""
     if bool(name) == bool(project):
         raise ValueError("Передайте либо name, либо project")
     if name:

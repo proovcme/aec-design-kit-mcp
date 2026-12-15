@@ -35,7 +35,7 @@ async def main():
                 raise RuntimeError(str(result.content)[:600])
             return result.structuredContent
 
-        assert len(tools.tools) == 52
+        assert len(tools.tools) == 59
         assert len((await call("kit_design_process", discipline="СКС"))["stages"]) == 11
         vendors = (await call("list_vendors"))["result"]
         sources = (await call("sp_sources"))["items"]
@@ -61,11 +61,12 @@ async def main():
             first = (await call("kit_search_blocks", query=q))["items"][0]
             print(q, (await call("kit_block", block_id=first["id"]))["current"])
         if args.online:
+            failures = []
             for vendor, sku in (("systeme-electric", "BA10-007B"), ("dkc", "35026")):
                 product = await call("get_product", vendor=vendor, sku=sku)
                 print(vendor, sku, product["sources"][0]["status"])
                 if not any(item["sku"] == sku for item in product["products"]):
-                    raise RuntimeError(product["sources"][0]["note"] or "No matching product")
+                    failures.append(product["sources"][0]["note"] or "No matching product")
             search = await call("sp_search_documents", query="СП 256.1325800.2016", limit=1)
             print(
                 "Standards search",
@@ -74,7 +75,9 @@ async def main():
                 search.get("source_errors", []),
             )
             if not search.get("items"):
-                raise RuntimeError("Search returned no matches")
+                failures.append("Search returned no matches")
+            if failures:
+                raise RuntimeError(" / ".join(failures))
         if args.project:
             name = args.project
             record = await call("kit_record", kind="project", name=name)

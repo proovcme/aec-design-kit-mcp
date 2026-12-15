@@ -30,12 +30,20 @@ previous = {
         "cc69726bf1d0c60bbddfdde4ec7f17f49861fe8f63d3ecb7ece5bc2b5de0ec24"
     },
 }
+for rel, previous_sha in {
+    "aec-design-kit/SKILL.md": "5c26c0dfba2b609489811e7d26045c2779d631e0bd3b3752b118fc12fbfe5632",
+    "aec-design-security-systems/SKILL.md": "146494e11c063f40d61eff55868f34b28f4edeadfbbd73bc1f08538ee6441a34",
+    "aec-engineering-design-process/SKILL.md": "63677b60897e2e7995ecb10addba7af824f4a5738d28bbf66c819000fc1fddad",
+    "aec-engineering-design-process/references/process.md": "01f077f535a81cded103d5f60b3e2738e5bfce05d8df2cc01b0e10d0517ba681",
+}.items():
+    previous.setdefault(rel, set()).add(previous_sha)
 pending = {}
 for rel in (
     "aec-engineering-design-process/SKILL.md",
     "aec-engineering-design-process/agents/openai.yaml",
     "aec-engineering-design-process/references/process.md",
     "aec-design-kit/SKILL.md",
+    "aec-design-kit/references/design-tools.md",
     "aec-design-security-systems/SKILL.md",
     "aec-design-security-systems/agents/openai.yaml",
 ):

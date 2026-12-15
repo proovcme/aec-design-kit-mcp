@@ -8,7 +8,9 @@ from shapely import LineString, Point, Polygon, STRtree, box
 
 from . import cad
 from .bom import bom, norm, p_lengths
+from .cables import Demand, assess
 from .documents import pages
+from .trace import trace
 
 
 def overlap(a, b):
@@ -160,9 +162,66 @@ def run(p):
             segments.append(shape)
             intervals.append((e, x[2], x[2] + e.height_mm))
     tree = STRtree(segments)
+    barriers = [Polygon(o.boundary) for o in p.obstacles]
+    barrier_tree = STRtree(barriers)
     reported = set()
+    for n in nodes.values():
+        for bounds, code in [(n.bbox, "EQUIPMENT_OBSTACLE"), (n.clearance, "ACCESS_OBSTACLE")]:
+            if not bounds:
+                continue
+            footprint = box(*bounds[:2], *bounds[3:5])
+            for idx in barrier_tree.query(footprint, predicate="intersects"):
+                o = p.obstacles[idx]
+                if (
+                    max(bounds[2], o.bottom_mm) < min(bounds[5], o.top_mm)
+                    and footprint.intersection(barriers[idx]).area > 1e-4
+                ):
+                    issue(
+                        code,
+                        n.id + " / " + o.id,
+                        "Пересечение габарита или зоны обслуживания с архитектурой или смежной сетью",
+                    )
+    for e in edges.values():
+        if e.kind == "tray" or not barriers:
+            continue
+        if not e.width_mm or not e.height_mm:
+            issue(
+                "ROUTE_ENVELOPE",
+                e.id,
+                "Для проверки задана только ось участка, без полного габарита",
+                "review",
+            )
+        for a, b in pairwise([nodes[e.start].point, *e.via, nodes[e.end].point]):
+            vertical = a[:2] == b[:2]
+            curve = Point(*a[:2]) if vertical else LineString([a[:2], b[:2]])
+            footprint = (
+                curve.buffer(e.width_mm / 2, cap_style=1 if vertical else 2) if e.width_mm else curve
+            )
+            for idx in barrier_tree.query(footprint, predicate="intersects"):
+                o = p.obstacles[idx]
+                if min(a[2], b[2]) >= o.top_mm or max(a[2], b[2]) + (e.height_mm or 0) < o.bottom_mm:
+                    continue
+                if ("path", e.id, o.id) not in reported:
+                    reported.add(("path", e.id, o.id))
+                    issue(
+                        "ROUTE_OBSTACLE",
+                        e.id + " / " + o.id,
+                        "Проверить пересечение с препятствием и высоты по разрезу",
+                        "review",
+                    )
     for i, area in enumerate(segments):
         e, z, h = intervals[i]
+        for idx in barrier_tree.query(area, predicate="intersects"):
+            o = p.obstacles[idx]
+            if max(z, o.bottom_mm) >= min(h, o.top_mm) or ("tray", e.id, o.id) in reported:
+                continue
+            if area.intersection(barriers[idx]).area > 1e-4:
+                issue(
+                    "TRAY_OBSTACLE",
+                    e.id + " / " + o.id,
+                    "Пересечение лотка с препятствием на этой отметке. Проверить обход или согласованный проём.",
+                )
+                reported.add(("tray", e.id, o.id))
         for j in tree.query(area, predicate="intersects"):
             if j <= i:
                 continue
@@ -205,6 +264,7 @@ def run(p):
     count = Counter()
     fill = defaultdict(list)
     journal = []
+    demands = []
     for cable in p.links:
         src = nodes.get(cable.source)
         target = nodes.get(cable.target)
@@ -238,6 +298,21 @@ def run(p):
                         issue("LENGTH_BASIS", cable.id, "Нет основания предельной длины", "review")
                     if total > cable.max_length_m:
                         issue("LENGTH_LIMIT", cable.id, "Превышена заданная длина")
+                planned_cut = max(1, math.ceil(round(total * (1 + cable.cut_extra_pct / 100), 8)))
+                demands.append(
+                    Demand(
+                        id=cable.id,
+                        target=(
+                            f"{cable.target}/{cable.target_port}"
+                            if cable.target_port
+                            else "link:" + cable.id
+                        ),
+                        required_m=min(planned_cut, round(total, 8) or max(total, 1e-8)),
+                        cut_m=planned_cut,
+                        requirement=cable.cable,
+                        reuse=cable.reuse,
+                    )
+                )
                 journal.append(
                     {
                         "id": cable.id,
@@ -245,7 +320,9 @@ def run(p):
                         "target": target.id,
                         "route_m": round(route, 4),
                         "length_m": round(total, 4),
-                        "cut_m": math.ceil(round(total * (1 + cable.cut_extra_pct / 100), 8)),
+                        "cut_m": planned_cut,
+                        "source_port": cable.source_port,
+                        "target_port": cable.target_port,
                         "source_confirmed": bool(src.confirmed and src.evidence),
                         "route": cable.via_edges,
                         "cable": cable.cable,
@@ -253,6 +330,30 @@ def run(p):
                 )
                 continue
         issue("BROKEN_LINK", cable.id, "Цепочка от источника до приёмника разорвана или закольцована")
+    index = {r.id: r for r in p.links}
+    for entry, result in zip(journal, assess(demands), strict=True):
+        link = index[entry["id"]]
+        if (
+            link.reuse
+            and link.reuse.decision != "rejected"
+            and (not entry["source_confirmed"] or not link.target_port or not link.source_port)
+        ):
+            result["state"] = "blocked"
+            result["reasons"].append(
+                "SOURCE_UNVERIFIED" if not entry["source_confirmed"] else "PORT_UNKNOWN"
+            )
+            result["confirmed_cut_m"] = result["scenario_cut_m"] = entry["cut_m"]
+        entry.update({k: v for k, v in result.items() if k not in ("id", "target")})
+        entry["cut_m"] = entry["confirmed_cut_m"]
+        if result["reasons"]:
+            issue(
+                "REUSE_CHECK",
+                link.id,
+                "Сверить линию и гнездо. " + ", ".join(result["reasons"]),
+                "review" if result["state"] == "candidate" else "error",
+            )
+        if link.stock and entry["cut_m"] > link.stock.reel_m:
+            issue("CABLE_STOCK", link.id, "Рез длиннее одной заготовки. Пересмотреть длину поставки.")
     for n in nodes.values():
         if n.connection_limit and count[n.id] > n.connection_limit:
             issue("PORT_CAPACITY", n.id, "Превышено число присоединений")
@@ -263,12 +364,26 @@ def run(p):
         arr = fill[k]
         pct = None
         if e.kind == "tray":
-            if not arr or any(c.diameter_mm is None for c in arr):
+            retained = e.retained_mm2
+            if e.phase in ("existing", "reuse", "relocate") and retained is None:
+                issue(
+                    "FILL_RETAINED",
+                    k,
+                    "Неизвестно сечение остальных сохраняемых кабелей. Не принимать его равным нулю.",
+                    "review",
+                )
+            elif (not arr and not retained) or any(c.diameter_mm is None for c in arr):
                 issue(
                     "FILL_UNKNOWN", k, "Нет полного состава проходящих кабелей или диаметров", "review"
                 )
             elif e.usable_mm2:
-                pct = 100 * sum(math.pi * c.diameter_mm**2 / 4 for c in arr) / e.usable_mm2
+                if retained is not None and not e.retained_evidence:
+                    issue("FILL_RETAINED", k, "Нет основания остаточного заполнения.", "review")
+                pct = (
+                    100
+                    * ((retained or 0) + sum(math.pi * c.diameter_mm**2 / 4 for c in arr))
+                    / e.usable_mm2
+                )
                 if e.max_fill_pct is not None and pct > e.max_fill_pct:
                     issue(
                         "OVERFILL",
@@ -281,17 +396,20 @@ def run(p):
                 "source_candidates": srcs[k],
                 "length_m": round(lengths[k] / 1000, 4),
                 "links": len(arr),
+                "phase": e.phase,
+                "retained_mm2": e.retained_mm2,
                 "fill_pct": None if pct is None else round(pct, 3),
             }
         )
-    if not nodes or not edges or not p.links:
+    if not p.network_not_applicable and (not nodes or not edges or not p.links):
         issue("MODEL_PARTIAL", p.title, "Не все разделы сети представлены", "review")
-    if not p.spec or not p.compare_purchase:
+    if not p.purchase_not_applicable and (not p.spec or not p.compare_purchase):
         issue("SPEC_PARTIAL", p.title, "Полная сверка состава и СО не включена", "review")
     if not p.sheets:
         issue("NO_SHEETS", p.title, "Листы не переданы", "review")
-    supplies = bom(p, issue)
+    supplies = bom(p, issue, journal)
     checked = pages(p, issue, snapshot)
+    registers = trace(p, checked, supplies, issue)
     counts = Counter(r["severity"] for r in issues)
     return {
         "status": "errors" if counts["error"] else "review" if issues else "checks_passed",
@@ -302,7 +420,11 @@ def run(p):
         "journal": journal,
         "bom": supplies,
         "sheets": checked,
+        **registers,
         "coverage": {
+            **{k: len(v) for k, v in registers.items()},
+            "network_not_applicable": p.network_not_applicable,
+            "purchase_not_applicable": p.purchase_not_applicable,
             "nodes": len(nodes),
             "edges": len(edges),
             "links": len(journal),
