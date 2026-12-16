@@ -106,3 +106,34 @@ def test_drawn_connections_against_manual():
         "WIRE_GAP",
         "DESTINATION",
     }
+
+
+def test_independent_drawing_fields():
+    graph = dict(text="Структурная схема", kind="structure", bbox=(0, 0, 90, 40))
+    assert codes(diagrams=[graph]) == {"NO_STRUCTURE"}
+    graph["links"] = [dict(source="A", target="B", function="CAN")]
+    assert not codes(diagrams=[graph])
+    conn = dict(text="Схема подключения", kind="connection", bbox=(0, 40, 90, 90))
+    assert codes(diagrams=[graph, conn]) == {"NO_WIRING"}
+    assert codes(diagrams=[dict(graph, text=conn["text"])]) == {"DIAGRAM_TITLE"}
+    assert codes(diagrams=[graph, dict(conn, bbox=(0, 35, 40, 80))]) == {"DIAGRAM_OVERLAP", "NO_WIRING"}
+    panel = dict(text="Схема принципиальная", kind="schematic", bbox=(91, 0, 170, 90))
+    assert codes(diagrams=[graph, panel]) == {"NO_CIRCUITS"}
+    panel["circuit_refs"] = ["DC1"]
+    pin = dict(model="M", pin="P", manual="РЭ", locator="рис. 3", allowed=["P"], manual_label="+")
+    wire = dict(
+        id="1",
+        signal="DC",
+        basis="ТУ",
+        rationale="Питание",
+        check="РЭ",
+        core="1",
+        source=dict(pin, tag="A"),
+        target=dict(pin, tag="B"),
+    )
+    assert codes(diagrams=[dict(graph, wires=[wire]), conn]) == {"TERMINALS_IN_STRUCTURE", "NO_WIRING"}
+    conn["wires"] = [wire]
+    assert codes(diagrams=[graph, conn, panel]) == {"NO_TERMINAL"}
+    for side, dest in [("source", "B"), ("target", "A")]:
+        wire[side].update(drawn=dict(pin="P", label="+", connected=True, destination=dest))
+    assert not codes(diagrams=[graph, conn, panel], connection_sheet=True)

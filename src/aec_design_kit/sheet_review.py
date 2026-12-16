@@ -90,7 +90,54 @@ class PrintedTotal(Strict):
     displayed: NonNegativeInt = Field(description="Число на проверяемом отпечатке")
 
 
+class SystemLink(Strict):
+    source: Key
+    target: Key
+    function: Key = Field(description="Тип связи, интерфейс или назначение сигнала")
+
+
+class Diagram(Heading):
+    """Отдельное поле на отпечатке. Размеры в миллиметрах, отсчёт от левого верхнего угла."""
+
+    kind: Literal["structure", "connection", "schematic"]
+    links: list[SystemLink] = Field(default_factory=list, max_length=5000)
+    wires: list[Wire] = Field(default_factory=list, max_length=5000)
+    circuit_refs: list[Key] = Field(
+        default_factory=list, description="Обозначения показанных цепей принципиальной схемы"
+    )
+
+
+def check_diagrams(diagrams, flag):
+    for i, d in enumerate(diagrams):
+        area = d.text
+        x, y, x1, y1 = d.bbox
+        for other in diagrams[:i]:
+            a, b, a1, b1 = other.bbox
+            if max(x, a) < min(x1, a1) and max(y, b) < min(y1, b1):
+                flag("DIAGRAM_OVERLAP", area, f"Поля схем пересекаются с «{other.text}»")
+        title = area.casefold()
+        structure = "структурн" in title
+        connection = "подключен" in title or "расключен" in title
+        schematic = "принципиальн" in title
+        if (
+            (structure and d.kind != "structure")
+            or (connection and d.kind != "connection")
+            or (schematic and d.kind != "schematic")
+        ):
+            flag("DIAGRAM_TITLE", area, "Сверить название поля с видом схемы")
+        if d.kind == "structure":
+            if not d.links:
+                flag("NO_STRUCTURE", area, "Указать состав системы и связи между устройствами")
+            if d.wires:
+                flag("TERMINALS_IN_STRUCTURE", area, "Выделить подключения в отдельное поле")
+        if d.kind == "connection" and not d.wires:
+            flag("NO_WIRING", area, "Указать цепи с выводами обоих концов именно в этом поле")
+        if d.kind == "schematic" and not d.circuit_refs:
+            flag("NO_CIRCUITS", area, "Сверить цепи принципиальной схемы, включая питание и защиту")
+
+
 class SheetCheck(Strict):
+    diagrams: list[Diagram] = Field(default_factory=list, max_length=100)
     sheet: Key
     headings: list[Heading] = []
     strokes: list[Stroke] = []
@@ -114,6 +161,7 @@ def review(data: SheetCheck):
 
     if not any(
         (
+            data.diagrams,
             data.headings,
             data.notes,
             data.symbols,
@@ -165,10 +213,16 @@ def review(data: SheetCheck):
             flag("SYMBOL_BASIS", s.function, "Указать источник и эталон УГО для этого вида чертежа")
         elif s.used != s.expected:
             flag("SYMBOL_MISMATCH", s.function, "Проверить УГО по " + s.reference)
-    if data.connection_sheet and not data.wires:
+    check_diagrams(data.diagrams, flag)
+    fields = [(wire, d.kind == "connection") for d in data.diagrams for wire in d.wires]
+    if (
+        data.connection_sheet
+        and not data.wires
+        and not any(d.kind == "connection" for d in data.diagrams)
+    ):
         flag("NO_WIRING", data.sheet, "Для схемы подключения нужны цепи с выводами обоих концов")
     seen = set()
-    for w in data.wires:
+    for w, connection in [(wire, data.connection_sheet) for wire in data.wires] + fields:
         missing = [s for s in ("core", "signal", "basis", "rationale", "check") if not getattr(w, s)]
         if missing:
             flag("DECISION", w.id, ", ".join(missing))
@@ -186,7 +240,7 @@ def review(data: SheetCheck):
         seen.add(pair)
         for side, endpoint in (("source", w.source), ("target", w.target)):
             item = f"{w.id} / {side} / {endpoint.tag}"
-            if data.connection_sheet or endpoint.drawn is not None:
+            if connection or endpoint.drawn is not None:
                 if not endpoint.manual_label:
                     flag("NO_PIN_LABEL", item, "Не указано назначение вывода по паспорту или РЭ")
                 terminal = endpoint.drawn
@@ -215,9 +269,7 @@ def review(data: SheetCheck):
         sheet=data.sheet,
         findings=issues,
         review_required=bool(issues),
-        counts={
-            name: len(getattr(data, name))
-            for name in ("headings", "strokes", "notes", "symbols", "wires")
-        },
+        counts={name: len(getattr(data, name)) for name in ("headings", "strokes", "notes", "symbols")}
+        | {"wires": len(data.wires) + len(fields), "diagrams": len(data.diagrams)},
         scope="Только переданные данные. Требуются сверка первоисточников, совместимости, графики и печатного листа.",
     )
