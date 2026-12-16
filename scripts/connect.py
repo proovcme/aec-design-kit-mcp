@@ -60,6 +60,10 @@ for rel, hashes in {
     },
 }.items():
     previous.setdefault(rel, set()).update(hashes)
+previous["aec-design-kit/references/volume-review.md"] = {
+    "2fee7dc4508d42b3a6fa0402252506d1def4e7d24b4a56aeba929bf717267a78",
+    "fb099a4b8e6c8090d1bd98ac4a038d097fe49f7677bcdb5e9ddbd307ac9c74f8",
+}
 pending = {}
 for rel in (
     "aec-engineering-design-process/SKILL.md",

@@ -20,9 +20,10 @@ def test_volume(sandbox):
         d.save(path)
     pair = PagePair(page=1, kind="plan", sample=str(path), sample_page=2)
     extra = PagePair(page=2, kind="detail", match="none", note="Нет узла")
-    x = VolumeReview(pdf=str(path), pages=[pair, extra])
+    x = VolumeReview(pdf=str(path), pages=[pair, extra], detailed=True)
     r = volume_review(x)
     assert r["unmapped"] == [3]
+    assert r["pages"][0]["current"]["body_font_size_mm"] == ["Helvetica", 3.9]
     assert r["pages"][0]["current"]["fonts"] == ["Helvetica"]
     assert "CHECK_SIDE_TEXT" in r["pages"][0]["review"]
     assert r["pages"][0]["reference"]["mm"] == [282, 423]

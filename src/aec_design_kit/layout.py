@@ -1,6 +1,7 @@
 """Read-only comparison of print layouts. Page numbers are physical PDF pages."""
 
 import re
+from collections import Counter
 from contextlib import ExitStack
 from typing import Literal
 
@@ -64,6 +65,9 @@ class PagePair(Strict):
 
 class VolumeReview(Strict):
     pdf: str
+    detailed: bool = Field(
+        False, description="Определить преобладающий шрифт и толщины векторных штрихов в рабочем поле"
+    )
     pages: list[PagePair] = Field(min_length=1, max_length=2000)
 
     @model_validator(mode="after")
@@ -73,15 +77,26 @@ class VolumeReview(Strict):
         return self
 
 
-def lettering(page):
+def in_body(page, bbox):
+    rect = pdf.Rect(bbox) * page.rotation_matrix
+    return rect.x0 > 21 * 72 / 25.4 and rect.y1 < page.rect.height - 61 * 72 / 25.4
+
+
+def lettering(page, detailed=False):
     labels = ("инв.№подл.", "подп.идата", "взам.инв.№")
     found = {}
     fonts = set()
+    styles = Counter()
     for block in page.get_text("dict", flags=0)["blocks"]:
         for line in block.get("lines", []):
             spans = line["spans"]
             fonts.update(s["font"].split("+")[-1] for s in spans)
             text = re.sub(r"\s+", "", "".join(s["text"] for s in spans)).lower()
+            if detailed:
+                for span in spans:
+                    if in_body(page, span["bbox"]):
+                        key = (span["font"].split("+")[-1], round(span["size"] * 25.4 / 72, 1))
+                        styles[key] += len(span["text"])
             if text in labels:
                 r = pdf.Rect(line["bbox"]) * page.rotation_matrix
                 d = (
@@ -93,10 +108,21 @@ def lettering(page):
                     round((page.rect.height - (r.y0 + r.y1) / 2) * 25.4 / 72, 1),
                     round(d.y, 2),
                 ]
-    return {"side_mm": [found.get(i) for i in range(3)], "fonts": sorted(fonts)[:16]}
+    result = {"side_mm": [found.get(i) for i in range(3)], "fonts": sorted(fonts)[:16]}
+    if detailed:
+        widths = Counter()
+        for path in page.get_cdrawings():
+            w = path.get("width")
+            if w and 0.015 <= w <= 5 and in_body(page, path["rect"]):
+                widths[round(w * 25.4 / 72, 2)] += 1
+        result.update(
+            body_font_size_mm=list(styles.most_common(1)[0][0]) if styles else None,
+            stroke_mm=[w for w, _ in widths.most_common(3)],
+        )
+    return result
 
 
-def measure(page):
+def measure(page, detailed=False):
     """Estimate occupied cells, masking typical SPDS margins and full title area."""
     mm = 25.4 / 72
     w, h = page.rect.width * mm, page.rect.height * mm
@@ -120,7 +146,7 @@ def measure(page):
                 active += 1
     text = re.sub(r"\s+", "", page.get_text()).lower()
     return {
-        **lettering(page),
+        **lettering(page, detailed),
         "index_heading": "ведомостьосновныхкомплектов" in text if text else None,
         "mm": [round(w), round(h)],
         "occupied_pct": round(100 * active / cells, 1),
@@ -192,7 +218,7 @@ def volume_review(data: VolumeReview | None = None):
             if num > len(doc):
                 raise ValueError(f"Страница {num} вне PDF из {len(doc)} страниц")
             if (path, num) not in cache:
-                cache[path, num] = measure(doc[num - 1])
+                cache[path, num] = measure(doc[num - 1], data.detailed)
             return cache[path, num]
 
         doc, digest = opened(data.pdf)
