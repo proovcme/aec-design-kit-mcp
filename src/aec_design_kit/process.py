@@ -26,7 +26,9 @@ Stage = Literal[
     "documents",
     "review",
 ]
-Discipline = Literal["ЭОМ", "СКС", "СОТ", "СКУД", "СПС", "СОУЭ", "СПЗ", "АК", "АР", "ОВ", "ВК"]
+Discipline = Literal[
+    "ЭОМ", "СКС", "СОТ", "СКУД", "СПС", "СОУЭ", "СПЗ", "АК", "АР", "ОВ", "ВК", "ОС", "ДМ"
+]
 Text = Annotated[str, Field(min_length=1, max_length=1500)]
 # Sizing uses actual route geometry. Avoid a dependency cycle with routing.
 DEPS = {

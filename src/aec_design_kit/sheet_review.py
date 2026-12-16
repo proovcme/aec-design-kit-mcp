@@ -4,10 +4,10 @@ import re
 from collections import Counter
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, NonNegativeInt, model_validator
 
 from .model import XY, Key, Strict
-from .schedule_review import Schedule, check_schedule
+from .schedule_review import Schedule, check_companions, check_schedule
 
 Text = Annotated[str, Field(min_length=1, max_length=1800)]
 Bound = tuple[float, float, float, float]
@@ -79,6 +79,17 @@ class Symbol(Strict):
     expected: Key | None = None
 
 
+class PrintedTotal(Strict):
+    location: Key = Field(description="Лист, строка или заголовок")
+    unit: Key = Field(description="Единица счётных позиций")
+    quantities: dict[Key, NonNegativeInt] = Field(
+        min_length=1,
+        max_length=5000,
+        description="Различимые строки исходной ведомости без промежуточных итогов",
+    )
+    displayed: NonNegativeInt = Field(description="Число на проверяемом отпечатке")
+
+
 class SheetCheck(Strict):
     sheet: Key
     headings: list[Heading] = []
@@ -91,6 +102,7 @@ class SheetCheck(Strict):
         description="Кабель по КЖ и его проводники по спецификации, включая резерв",
     )
     connection_sheet: bool = False
+    totals: list[PrintedTotal] = Field(default_factory=list, max_length=500)
     schedules: list[Schedule] = Field(default_factory=list)
 
 
@@ -101,11 +113,28 @@ def review(data: SheetCheck):
         issues.append(dict(code=code, item=item, detail=detail, severity=severity))
 
     if not any(
-        (data.headings, data.notes, data.symbols, data.wires, data.connection_sheet, data.schedules)
+        (
+            data.headings,
+            data.notes,
+            data.symbols,
+            data.wires,
+            data.connection_sheet,
+            data.schedules,
+            data.totals,
+        )
     ):
         flag("NO_INPUT", data.sheet, "Нет проверяемых данных")
+    for total in data.totals:
+        expected = sum(total.quantities.values())
+        if expected != total.displayed:
+            flag(
+                "PRINTED_TOTAL",
+                total.location,
+                f"Указано {total.displayed} {total.unit}, сумма строк {expected} {total.unit}",
+            )
     for schedule in data.schedules:
         check_schedule(schedule, flag)
+    check_companions(data.schedules, flag)
     if data.headings and not data.strokes:
         flag("NO_STROKES", data.sheet, "Графика для проверки заголовков не передана", "review")
     for heading in data.headings:

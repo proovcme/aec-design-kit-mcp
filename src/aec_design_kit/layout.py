@@ -1,0 +1,217 @@
+"""Read-only comparison of print layouts. Page numbers are physical PDF pages."""
+
+import re
+from contextlib import ExitStack
+from typing import Literal
+
+import pymupdf as pdf
+from pydantic import Field, PositiveInt, model_validator
+
+from . import storage
+from .model import Key, Strict
+
+Kind = Literal[
+    "cover",
+    "contents",
+    "general",
+    "plan",
+    "structure",
+    "connection",
+    "detail",
+    "cabinet",
+    "journal",
+    "spec",
+    "calculation",
+    "schedule",
+    "note",
+]
+CHECKS = {
+    "cover": "Проверить шифр, марку, объект, стадию, том, год и поля подписей по принятому шаблону.",
+    "contents": "Сопоставить наименования, обозначения и номера с основными надписями. Отделить прилагаемые документы.",
+    "general": "Слева ведомости по составу комплекта, справа общие указания. Проверить порядок, ссылки и действующие редакции.",
+    "plan": "Проверить границу, номера и экспликацию помещений, типы линий, УГО, привязки от стен, отметки, переходы и ссылки на узлы.",
+    "structure": "Проследить источник, линии, ответвления, адреса, конечные приборы, переходы на смежные листы.",
+    "connection": "Сверить исполнение и каждый задействованный вывод с рисунком РЭ. Проверить обе стороны линии, жилы, полярность и адреса.",
+    "detail": "Проверить ссылку с плана, границы применимости, основание, сечение, крепление, размеры, отметки и позиции поставки.",
+    "cabinet": "Сопоставить фасад и внутреннее размещение с габаритами, вводами, местами, резервом и перечнем аппаратов.",
+    "journal": "Сверить форму с методом прокладки, ярусы граф, марки, оба конца и длины с планами, схемами и редактируемым файлом.",
+    "spec": "Сверить форму, разделы, единицы, количества, примечания, повторное использование, ссылки и границы поставки между томами.",
+    "calculation": "Указать основание, исходные значения с единицами, проверяемую величину, результат и ссылку на принятое решение.",
+    "schedule": "Проверить шапку, единицы, уникальность позиций, повторение головки и ссылки на листы.",
+    "note": "Оставить условия выполнения, границы и ссылки. Убрать пересказ графики и внутренние комментарии.",
+}
+COMMON = "Сверить формат, рамку, боковые графы, основную надпись, шрифт, толщины, поля и читаемость при печати. Проверить начало и продолжение отдельно."
+LIMIT = "Показатели заполнения ориентировочные. Сравнение не подтверждает соответствие нормам и не заменяет просмотр листа."
+
+
+class PagePair(Strict):
+    page: PositiveInt
+    kind: Kind
+    sample: str | None = None
+    sample_page: PositiveInt | None = None
+    match: Literal["direct", "graphic", "none"] = "direct"
+    note: Key | None = None
+
+    @model_validator(mode="after")
+    def paired(self):
+        if self.match == "none":
+            if self.sample or self.sample_page or not self.note:
+                raise ValueError("Без аналога оставьте только причину в note")
+        elif not self.sample or not self.sample_page:
+            raise ValueError("Укажите образец и страницу или match=none с причиной")
+        return self
+
+
+class VolumeReview(Strict):
+    pdf: str
+    pages: list[PagePair] = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def once(self):
+        if len(set(p.page for p in self.pages)) != len(self.pages):
+            raise ValueError("Каждую страницу комплекта укажите один раз")
+        return self
+
+
+def lettering(page):
+    labels = ("инв.№подл.", "подп.идата", "взам.инв.№")
+    found = {}
+    fonts = set()
+    for block in page.get_text("dict", flags=0)["blocks"]:
+        for line in block.get("lines", []):
+            spans = line["spans"]
+            fonts.update(s["font"].split("+")[-1] for s in spans)
+            text = re.sub(r"\s+", "", "".join(s["text"] for s in spans)).lower()
+            if text in labels:
+                r = pdf.Rect(line["bbox"]) * page.rotation_matrix
+                d = (
+                    pdf.Point(line["dir"]) * page.rotation_matrix
+                    - pdf.Point(0, 0) * page.rotation_matrix
+                )
+                found[labels.index(text)] = [
+                    round((r.x0 + r.x1) * 25.4 / 144, 1),
+                    round((page.rect.height - (r.y0 + r.y1) / 2) * 25.4 / 72, 1),
+                    round(d.y, 2),
+                ]
+    return {"side_mm": [found.get(i) for i in range(3)], "fonts": sorted(fonts)[:16]}
+
+
+def measure(page):
+    """Estimate occupied cells, masking typical SPDS margins and full title area."""
+    mm = 25.4 / 72
+    w, h = page.rect.width * mm, page.rect.height * mm
+    if min(w, h) < 50:
+        raise ValueError("Недостаточный формат страницы")
+    scale = mm * min(1.5, 1600 / max(w, h))
+    pix = page.get_pixmap(
+        matrix=pdf.Matrix(scale, scale), colorspace=pdf.csGRAY, alpha=False, annots=False
+    )
+    buf = pix.samples
+    W, H = pix.width, pix.height
+    cells = active = 0
+    for i in range(16):
+        for j in range(12):
+            x0, x1 = [round(W * (22 + (w - 29) * u / 16) / w) for u in (i, i + 1)]
+            y0, y1 = [round(H * (7 + (h - 14) * u / 12) / h) for u in (j, j + 1)]
+            if x1 > W * (1 - 192 / w) and y1 > H * (1 - 62 / h):
+                continue
+            cells += 1
+            if any(min(buf[y * W + x0 : y * W + x1], default=255) < 215 for y in range(y0, y1)):
+                active += 1
+    text = re.sub(r"\s+", "", page.get_text()).lower()
+    return {
+        **lettering(page),
+        "index_heading": "ведомостьосновныхкомплектов" in text if text else None,
+        "mm": [round(w), round(h)],
+        "occupied_pct": round(100 * active / cells, 1),
+        "text_layer": bool(text),
+        "rooms_heading": "экспликац" in text if text else None,
+    }
+
+
+def compare(kind, sheet, sample=None):
+    findings = []
+    if not sheet["text_layer"]:
+        findings.append("VISUAL_TEXT")
+    if kind == "plan" and sheet["rooms_heading"] is False:
+        findings.append("CHECK_ROOM_LIST")
+    if kind == "general" and sheet.get("index_heading") is False:
+        findings.append("CHECK_INDEX")
+    if kind != "cover" and sheet["text_layer"]:
+        coords = sheet.get("side_mm", [])
+        if len(coords) != 3 or not all(coords):
+            findings.append("CHECK_SIDE_TEXT")
+        elif (
+            any(c[0] > 21 or c[2] > -0.9 for c in coords)
+            or not coords[0][1] < coords[1][1] < coords[2][1]
+        ):
+            findings.append("CHECK_SIDE_ORDER")
+    delta = round(sheet["occupied_pct"] - sample["occupied_pct"], 1) if sample else None
+    if kind not in ("cover", "contents", "note") and (
+        sheet["occupied_pct"] < 35 or (delta is not None and delta < -30)
+    ):
+        findings.append("CHECK_SPACE")
+    if kind == "spec" and min(sheet["mm"]) > 300:
+        findings.append("CHECK_SPEC_FORMAT")
+    return {"delta_pp": delta, "review": findings}
+
+
+def volume_review(data: VolumeReview | None = None):
+    result = {
+        "checks": CHECKS,
+        "common": COMMON,
+        "limit": LIMIT,
+        "flags": {
+            "VISUAL_TEXT": "Нет текстового слоя. Проверить визуально.",
+            "CHECK_ROOM_LIST": "Заголовок экспликации не найден в тексте. Проверить глазами.",
+            "CHECK_INDEX": "Сверить ведомость основных комплектов или ссылку в последнем пункте общих указаний по применимой редакции СПДС.",
+            "CHECK_SIDE_TEXT": "В текстовом слое распознаны не все три дополнительные графы. Проверить на отпечатке.",
+            "CHECK_SIDE_ORDER": "Проверить поля, направление и порядок дополнительных граф.",
+            "CHECK_SPACE": "Оценить свободное поле, масштаб и объединение с соседним листом.",
+            "CHECK_SPEC_FORMAT": "Сравнить с размещением таблицы на А3 без уменьшения шрифта.",
+        },
+    }
+    if data is None:
+        return result
+    cache = {}
+    docs = {}
+    rows = []
+    with ExitStack() as stack:
+
+        def opened(path):
+            if path not in docs:
+                p = storage.source(path, ".pdf")
+                doc = stack.enter_context(pdf.open(p))
+                if not doc.is_pdf or doc.needs_pass:
+                    raise ValueError("Нужен доступный PDF")
+                docs[path] = (doc, storage.sha(p))
+            return docs[path]
+
+        def metrics(path, num):
+            doc, _ = opened(path)
+            if num > len(doc):
+                raise ValueError(f"Страница {num} вне PDF из {len(doc)} страниц")
+            if (path, num) not in cache:
+                cache[path, num] = measure(doc[num - 1])
+            return cache[path, num]
+
+        doc, digest = opened(data.pdf)
+        for p in data.pages:
+            sheet = metrics(data.pdf, p.page)
+            sample = metrics(p.sample, p.sample_page) if p.sample else None
+            rows.append(
+                {
+                    **p.model_dump(exclude_none=True),
+                    "current": sheet,
+                    "reference": sample,
+                    **compare(p.kind, sheet, sample),
+                }
+            )
+        result.update(
+            page_count=len(doc),
+            sha256=digest,
+            samples={path: h for path, (_, h) in docs.items() if path != data.pdf},
+            pages=rows,
+            unmapped=sorted(set(range(1, len(doc) + 1)) - {p.page for p in data.pages}),
+        )
+    return result

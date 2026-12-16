@@ -35,7 +35,10 @@ async def main():
                 raise RuntimeError(str(result.content)[:600])
             return result.structuredContent
 
-        assert len(tools.tools) == 59
+        assert {"kit_review_sheet", "kit_review_volume", "kit_design_process"} <= {
+            tool.name for tool in tools.tools
+        }
+        assert "general" in (await call("kit_review_volume"))["checks"]
         assert len((await call("kit_design_process", discipline="СКС"))["stages"]) == 11
         vendors = (await call("list_vendors"))["result"]
         sources = (await call("sp_sources"))["items"]

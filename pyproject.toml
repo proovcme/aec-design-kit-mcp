@@ -1,6 +1,6 @@
 [project]
 name = "aec-design-kit-mcp"
-version = "0.5.0"
+version = "0.6.0"
 description = "Local design kit for traceable engineering drawings, assemblies and checks"
 requires-python = ">=3.12,<3.15"
 dependencies = [

@@ -37,6 +37,29 @@ for rel, previous_sha in {
     "aec-engineering-design-process/references/process.md": "01f077f535a81cded103d5f60b3e2738e5bfce05d8df2cc01b0e10d0517ba681",
 }.items():
     previous.setdefault(rel, set()).add(previous_sha)
+for rel, hashes in {
+    "aec-engineering-design-process/references/process.md": {
+        "e97ffb5629c4df7033552c3608a5d202a16959a65bb2ec07b0834c8593c657d1",
+        "9f74bed27690bd61c77693820f4e102c088005f483e19c83fe78feb6f0e856ef",
+    },
+    "aec-design-kit/references/sheet-review.md": {
+        "9f432262c4a3e9388e25ca52a5ca045ac9598a73829af211692c4596221136f7",
+        "c6dafbc4d284315c5aeb03ac98328f311490e9fc47bcdc0d542ef6f044efd71b",
+    },
+    "aec-design-kit/SKILL.md": {
+        "547c5b0d4df42a220c93bd32329ae0b552971a69555f2d6f50f6ef1c91309b04",
+        "7d1e10b8252d8dbc19107f1c09367bc0edb87a808ca9b3201c4979faf483ab9f",
+    },
+    "aec-engineering-design-process/SKILL.md": {
+        "4144970e8727e4b1040bfe79a58f1f6b9383b91ae35f75934850517121b5f484",
+        "cfb8cb05fe16eecb11ec873d6a44a93f504ee6db043827bee697b6bacf128846",
+    },
+    "aec-design-security-systems/SKILL.md": {
+        "dfefa0259e2842e55c63bdb0557853a2b607b77387f309303ace8a5abb733c57",
+        "13f2cda18551340b4216a3196a1e0a778bd2509eafcd583b0510e548c67014d1",
+    },
+}.items():
+    previous.setdefault(rel, set()).update(hashes)
 pending = {}
 for rel in (
     "aec-engineering-design-process/SKILL.md",
@@ -44,6 +67,8 @@ for rel in (
     "aec-engineering-design-process/references/process.md",
     "aec-design-kit/SKILL.md",
     "aec-design-kit/references/design-tools.md",
+    "aec-design-kit/references/sheet-review.md",
+    "aec-design-kit/references/volume-review.md",
     "aec-design-security-systems/SKILL.md",
     "aec-design-security-systems/agents/openai.yaml",
 ):

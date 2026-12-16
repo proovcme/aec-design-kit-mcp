@@ -21,16 +21,17 @@ def test_stdio(sandbox):
             await session.initialize()
             names = {t.name for t in (await session.list_tools()).tools}
             assert "kit_review_sheet" in names
-            assert len(names) == 60
+            assert len(names) == 61
             assert len([n for n in names if n.startswith("sp_")]) == 18
-            assert len([n for n in names if n.startswith("kit_")]) == 32
+            assert len([n for n in names if n.startswith("kit_")]) == 33
 
             async def call(tool, **args):
                 r = await session.call_tool(tool, args)
                 assert not r.isError, str(r.content)[:500]
                 return r.structuredContent
 
-            assert len((await call("kit_design_process"))["profiles"]) == 11
+            assert len((await call("kit_design_process"))["profiles"]) == 13
+            assert "plan" in (await call("kit_review_volume"))["checks"]
             sheet = await call("kit_review_sheet", data={"sheet": "A", "connection_sheet": True})
             assert sheet["findings"][0]["code"] == "NO_WIRING"
             assert (
