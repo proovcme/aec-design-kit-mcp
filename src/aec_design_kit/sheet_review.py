@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import Field, model_validator
 
 from .model import XY, Key, Strict
+from .schedule_review import Schedule, check_schedule
 
 Text = Annotated[str, Field(min_length=1, max_length=1800)]
 Bound = tuple[float, float, float, float]
@@ -90,6 +91,7 @@ class SheetCheck(Strict):
         description="Кабель по КЖ и его проводники по спецификации, включая резерв",
     )
     connection_sheet: bool = False
+    schedules: list[Schedule] = Field(default_factory=list)
 
 
 def review(data: SheetCheck):
@@ -98,8 +100,12 @@ def review(data: SheetCheck):
     def flag(code, item, detail, severity="open"):
         issues.append(dict(code=code, item=item, detail=detail, severity=severity))
 
-    if not any((data.headings, data.notes, data.symbols, data.wires, data.connection_sheet)):
+    if not any(
+        (data.headings, data.notes, data.symbols, data.wires, data.connection_sheet, data.schedules)
+    ):
         flag("NO_INPUT", data.sheet, "Нет проверяемых данных")
+    for schedule in data.schedules:
+        check_schedule(schedule, flag)
     if data.headings and not data.strokes:
         flag("NO_STROKES", data.sheet, "Графика для проверки заголовков не передана", "review")
     for heading in data.headings:
