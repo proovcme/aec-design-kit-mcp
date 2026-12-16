@@ -1,0 +1,161 @@
+"""Review supplied sheet data. No implicit OCR, approved circuits or file writes."""
+
+import re
+from collections import Counter
+from typing import Annotated, Literal
+
+from pydantic import Field, model_validator
+
+from .model import XY, Key, Strict
+
+Text = Annotated[str, Field(min_length=1, max_length=1800)]
+Bound = tuple[float, float, float, float]
+
+
+class Heading(Strict):
+    text: Text
+    bbox: Bound = Field(description="Left, top, right, bottom in printed mm from top left")
+
+    @model_validator(mode="after")
+    def ordered(self):
+        x, y, x1, y1 = self.bbox
+        if x1 <= x or y1 <= y:
+            raise ValueError("Check heading extent and coordinate order")
+        return self
+
+
+class Stroke(Strict):
+    start: XY
+    end: XY
+    role: Literal[
+        "unknown", "decorative", "table", "dimension", "leader", "frame", "circuit", "required"
+    ] = "unknown"
+
+
+class DevicePin(Strict):
+    tag: Key
+    model: Key | None = None
+    pin: Key | None = None
+    manual: Text | None = Field(None, description="Документ изготовителя, редакция")
+    locator: Text | None = Field(None, description="Страница, рисунок или таблица")
+    allowed: list[Key] = Field(
+        default_factory=list, description="Обозначения из документа для данного исполнения"
+    )
+    reserved: bool = False
+
+
+class Wire(Strict):
+    id: Key
+    source: DevicePin
+    target: DevicePin
+    core: Key | None = None
+    signal: Key | None = None
+    permitted_cores: list[Key] = Field(
+        default_factory=list, description="Допустимые проводники этой цепи по документации изготовителя"
+    )
+    basis: Text | None = None
+    rationale: Text | None = None
+    check: Text | None = None
+    unresolved: list[Text] = []
+
+
+class Symbol(Strict):
+    function: Key
+    used: Key
+    legend: Key | None = None
+    reference: Text | None = None
+    expected: Key | None = None
+
+
+class SheetCheck(Strict):
+    sheet: Key
+    headings: list[Heading] = []
+    strokes: list[Stroke] = []
+    notes: list[Text] = []
+    symbols: list[Symbol] = []
+    wires: list[Wire] = []
+    cable_cores: dict[Key, list[Key]] = Field(
+        default_factory=dict,
+        description="Кабель по КЖ и его проводники по спецификации, включая резерв",
+    )
+    connection_sheet: bool = False
+
+
+def review(data: SheetCheck):
+    issues = []
+
+    def flag(code, item, detail, severity="open"):
+        issues.append(dict(code=code, item=item, detail=detail, severity=severity))
+
+    if not any((data.headings, data.notes, data.symbols, data.wires, data.connection_sheet)):
+        flag("NO_INPUT", data.sheet, "Нет проверяемых данных")
+    if data.headings and not data.strokes:
+        flag("NO_STROKES", data.sheet, "Графика для проверки заголовков не передана", "review")
+    for heading in data.headings:
+        left, _, r, b = heading.bbox
+        for line in data.strokes:
+            if line.role not in {"unknown", "decorative"}:
+                continue
+            (x, y), (xx, yy) = line.start, line.end
+            overlap = min(r, max(x, xx)) - max(left, min(x, xx))
+            if abs(y - yy) <= 0.15 and -0.3 <= (y + yy) / 2 - b <= 4 and overlap >= 0.75 * (r - left):
+                flag(
+                    "HEADING_RULE", heading.text, "Проверить назначение линии под заголовком", "review"
+                )
+                break
+    notes = [" ".join(n.casefold().split()).rstrip(".") for n in data.notes]
+    for note, count in Counter(notes).items():
+        if count > 1:
+            flag("REPEAT", note, f"Повторов на листе — {count}", "review")
+        if re.search(
+            r"на (?:этой схеме|данном листе) показан|читать по строк|нейросет|как видим|в рамках данного проекта|координаты в системе dwg",
+            note,
+        ):
+            flag("WORDING", note, "Оставить действие, условие, параметр или ссылку", "review")
+    for s in data.symbols:
+        if s.used != s.legend:
+            flag("LEGEND", s.function, "Блок на плане отсутствует в легенде или отличается от неё")
+        if not s.reference or not s.expected:
+            flag("SYMBOL_BASIS", s.function, "Указать источник и эталон УГО для этого вида чертежа")
+        elif s.used != s.expected:
+            flag("SYMBOL_MISMATCH", s.function, "Проверить УГО по " + s.reference)
+    if data.connection_sheet and not data.wires:
+        flag("NO_WIRING", data.sheet, "Для схемы подключения нужны цепи с выводами обоих концов")
+    seen = set()
+    for w in data.wires:
+        missing = [s for s in ("core", "signal", "basis", "rationale", "check") if not getattr(w, s)]
+        if missing:
+            flag("DECISION", w.id, ", ".join(missing))
+        if w.unresolved:
+            flag("OPEN", w.id, " / ".join(w.unresolved))
+        if data.cable_cores and w.id not in data.cable_cores:
+            flag("CABLE_ABSENT", w.id, "Кабеля нет в переданном журнале")
+        elif w.core and w.id in data.cable_cores and w.core not in data.cable_cores[w.id]:
+            flag("MISSING_CORE", w.id, w.core)
+        if w.core and w.permitted_cores and w.core not in w.permitted_cores:
+            flag("CORE_ROLE", w.id, "Назначение проводника не соответствует документации на изделие")
+        pair = (w.id, w.core)
+        if w.core and pair in seen:
+            flag("CORE_REPEAT", w.id, w.core, "review")
+        seen.add(pair)
+        for side, endpoint in (("source", w.source), ("target", w.target)):
+            item = f"{w.id} / {side} / {endpoint.tag}"
+            if endpoint.reserved:
+                flag("RESERVED", item, "Резерв включён в рабочую цепь")
+            absent = [
+                s for s in ("model", "pin", "manual", "locator", "allowed") if not getattr(endpoint, s)
+            ]
+            if absent:
+                flag("PIN_EVIDENCE", item, ", ".join(absent))
+            if endpoint.pin and endpoint.allowed and endpoint.pin not in endpoint.allowed:
+                flag("PIN_MISMATCH", item, endpoint.pin)
+    return dict(
+        sheet=data.sheet,
+        findings=issues,
+        review_required=bool(issues),
+        counts={
+            name: len(getattr(data, name))
+            for name in ("headings", "strokes", "notes", "symbols", "wires")
+        },
+        scope="Только переданные данные. Требуются сверка первоисточников, совместимости, графики и печатного листа.",
+    )

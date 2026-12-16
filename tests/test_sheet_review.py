@@ -1,0 +1,75 @@
+from aec_design_kit.server import kit_design_process, kit_review_sheet
+from aec_design_kit.sheet_review import SheetCheck
+
+
+def codes(**kw):
+    return {f["code"] for f in kit_review_sheet(SheetCheck(sheet="A", **kw))["findings"]}
+
+
+def test_presentation():
+    line = dict(start=(50, 14), end=(0, 14))
+    h = [dict(text="План", bbox=[2, 8, 19, 12])]
+    assert codes(headings=h, strokes=[line]) == {"HEADING_RULE"}
+    assert not codes(headings=h, strokes=[dict(line, role="table"), dict(line, role="leader")])
+    assert codes(notes=["На данном листе показан план.", "на данном листе  показан план"]) == {
+        "REPEAT",
+        "WORDING",
+    }
+    assert codes() == {"NO_INPUT"}
+
+
+def test_symbol():
+    s = dict(function="Кнопка", used="B")
+    assert codes(symbols=[s]) == {"LEGEND", "SYMBOL_BASIS"}
+    assert codes(symbols=[dict(s, legend="B", reference="табл. 1", expected="A")]) == {
+        "SYMBOL_MISMATCH"
+    }
+
+
+def test_wiring():
+    assert codes(connection_sheet=True) == {"NO_WIRING"}
+    pin = dict(tag="P", model="A", pin="1", manual="РЭ изд. 2", locator="рис. 3", allowed=["1", "2"])
+    w = dict(
+        id="K",
+        source=pin,
+        target=dict(pin, tag="Q"),
+        signal="data",
+        core="1",
+        rationale="выбран порт передачи",
+        basis="задание 3",
+        check="марки совпали",
+    )
+    assert not codes(wires=[w])
+    assert codes(wires=[w, w]) == {"CORE_REPEAT"}
+    assert codes(
+        wires=[
+            dict(
+                w,
+                source=dict(pin, pin="3"),
+                target=dict(tag="Q", reserved=True),
+                check=None,
+                unresolved=["нет схемы"],
+            )
+        ]
+    ) == {"RESERVED", "PIN_MISMATCH", "PIN_EVIDENCE", "DECISION", "OPEN"}
+    assert "АК" in kit_design_process("АК", "details")["profiles"]
+
+
+def test_wiring_vs_cable_and_permitted_conductors():
+    endpoint = dict(tag="A", model="M", pin="P", manual="D", locator="1", allowed=["P"])
+    wire = dict(
+        id="L",
+        source=endpoint,
+        target=dict(endpoint, tag="B"),
+        core="3",
+        signal="COM",
+        basis="D",
+        rationale="common",
+        check="pins",
+        permitted_cores=["3"],
+    )
+    journal = {"L": ["1", "2", "shield"]}
+    assert codes(wires=[wire], cable_cores=journal) == {"MISSING_CORE"}
+    assert codes(wires=[dict(wire, core="shield")], cable_cores=journal) == {"CORE_ROLE"}
+    assert codes(wires=[wire], cable_cores={"B": ["3"]}) == {"CABLE_ABSENT"}
+    assert not codes(wires=[wire], cable_cores={"L": ["1", "2", "3", "4"]})

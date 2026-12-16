@@ -20,16 +20,19 @@ def test_stdio(sandbox):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             names = {t.name for t in (await session.list_tools()).tools}
-            assert len(names) == 59
+            assert "kit_review_sheet" in names
+            assert len(names) == 60
             assert len([n for n in names if n.startswith("sp_")]) == 18
-            assert len([n for n in names if n.startswith("kit_")]) == 31
+            assert len([n for n in names if n.startswith("kit_")]) == 32
 
             async def call(tool, **args):
                 r = await session.call_tool(tool, args)
                 assert not r.isError, str(r.content)[:500]
                 return r.structuredContent
 
-            assert len((await call("kit_design_process"))["profiles"]) == 10
+            assert len((await call("kit_design_process"))["profiles"]) == 11
+            sheet = await call("kit_review_sheet", data={"sheet": "A", "connection_sheet": True})
+            assert sheet["findings"][0]["code"] == "NO_WIRING"
             assert (
                 await call(
                     "kit_compare_options",
