@@ -32,6 +32,15 @@ class Stroke(Strict):
     ] = "unknown"
 
 
+class DrawnTerminal(Strict):
+    """Values read from the plotted sheet independently of manufacturer data."""
+
+    pin: Key = Field(description="Обозначение вывода с колодкой, если она есть")
+    label: Key = Field(description="Назначение или маркировка вывода на чертеже")
+    connected: bool = Field(description="Линия доходит до вывода на изображении прибора")
+    destination: Key = Field(description="Позиция второго прибора с учётом переходов между листами")
+
+
 class DevicePin(Strict):
     tag: Key
     model: Key | None = None
@@ -42,6 +51,8 @@ class DevicePin(Strict):
         default_factory=list, description="Обозначения из документа для данного исполнения"
     )
     reserved: bool = False
+    manual_label: Key | None = Field(None, description="Функция вывода с полярностью по РЭ")
+    drawn: DrawnTerminal | None = None
 
 
 class Wire(Strict):
@@ -140,6 +151,22 @@ def review(data: SheetCheck):
         seen.add(pair)
         for side, endpoint in (("source", w.source), ("target", w.target)):
             item = f"{w.id} / {side} / {endpoint.tag}"
+            if data.connection_sheet or endpoint.drawn is not None:
+                if not endpoint.manual_label:
+                    flag("NO_PIN_LABEL", item, "Не указано назначение вывода по паспорту или РЭ")
+                terminal = endpoint.drawn
+                if terminal is None:
+                    flag("NO_TERMINAL", item, "Нет данных о выводе на печатной схеме")
+                else:
+                    if terminal.pin != endpoint.pin:
+                        flag("DRAWN_PIN", item, terminal.pin)
+                    if endpoint.manual_label and terminal.label != endpoint.manual_label:
+                        flag("DRAWN_LABEL", item, terminal.label)
+                    if not terminal.connected:
+                        flag("WIRE_GAP", item, "Линия не доведена до вывода")
+                    other = w.target if side == "source" else w.source
+                    if terminal.destination != other.tag:
+                        flag("DESTINATION", item, terminal.destination)
             if endpoint.reserved:
                 flag("RESERVED", item, "Резерв включён в рабочую цепь")
             absent = [

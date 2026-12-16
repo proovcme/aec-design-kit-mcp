@@ -73,3 +73,36 @@ def test_wiring_vs_cable_and_permitted_conductors():
     assert codes(wires=[dict(wire, core="shield")], cable_cores=journal) == {"CORE_ROLE"}
     assert codes(wires=[wire], cable_cores={"B": ["3"]}) == {"CABLE_ABSENT"}
     assert not codes(wires=[wire], cable_cores={"L": ["1", "2", "3", "4"]})
+
+
+def test_drawn_connections_against_manual():
+    a = dict(
+        tag="P1",
+        model="M",
+        pin="XT2:1",
+        manual="РЭ изд. 2",
+        locator="рис. 3",
+        allowed=["XT2:1", "XT2:2"],
+    )
+    b = dict(a, tag="P2", pin="A", allowed=["A", "B"])
+    w = dict(
+        id="L",
+        core="1",
+        source=a,
+        target=b,
+        signal="A",
+        basis="Задание",
+        rationale="Интерфейс",
+        check="Лист 2",
+    )
+    assert codes(connection_sheet=True, wires=[w]) == {"NO_PIN_LABEL", "NO_TERMINAL"}
+    a.update(manual_label="D+", drawn=dict(pin="XT2:1", label="D+", connected=True, destination="P2"))
+    b.update(manual_label="A", drawn=dict(pin="A", label="A", connected=True, destination="P1"))
+    assert not codes(connection_sheet=True, wires=[w])
+    a["drawn"].update(pin="XT2:2", label="D-", connected=False, destination="P3")
+    assert codes(connection_sheet=True, wires=[w]) == {
+        "DRAWN_PIN",
+        "DRAWN_LABEL",
+        "WIRE_GAP",
+        "DESTINATION",
+    }
