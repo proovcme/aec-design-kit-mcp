@@ -33,6 +33,7 @@ files = [
 for pattern in [
     "src/aec_design_kit/*.py",
     "src/aec_design_kit/aliases.json",
+    "src/aec_design_kit/topologies.json",
     "src/sp_mcp/*.py",
     "src/equipment_catalog_mcp/*.py",
     "licenses/sp-mcp.txt",
@@ -46,7 +47,25 @@ for pattern in [
     "library/CATALOG.md",
 ]:
     files.extend(root.glob(pattern))
-for name in ["eom-control", "eom-power", "sks-plan", "sks-equipment", "security-plan"]:
+for name in [
+    "eom-control",
+    "eom-power",
+    "security-plan",
+    "sks-equipment",
+    "sks-plan",
+    "symbols-ak",
+    "symbols-eom",
+    "symbols-extra-dm",
+    "symbols-extra-eom",
+    "symbols-extra-os",
+    "symbols-extra-sks",
+    "symbols-os",
+    "symbols-sks",
+    "symbols-skud",
+    "symbols-sot",
+    "symbols-soue",
+    "symbols-sps",
+]:
     p = root / "library" / (name + ".dwg")
     meta = p.with_suffix(".json")
     data = json.loads(meta.read_text("utf8"))

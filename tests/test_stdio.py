@@ -21,9 +21,9 @@ def test_stdio(sandbox):
             await session.initialize()
             names = {t.name for t in (await session.list_tools()).tools}
             assert "kit_review_sheet" in names
-            assert len(names) == 61
+            assert len(names) == 65
             assert len([n for n in names if n.startswith("sp_")]) == 18
-            assert len([n for n in names if n.startswith("kit_")]) == 33
+            assert len([n for n in names if n.startswith("kit_")]) == 37
 
             async def call(tool, **args):
                 r = await session.call_tool(tool, args)
@@ -32,6 +32,19 @@ def test_stdio(sandbox):
 
             assert len((await call("kit_design_process"))["profiles"]) == 13
             assert "plan" in (await call("kit_review_volume"))["checks"]
+            options = await call("kit_network_catalogue", discipline="СПС", query="дымовой")
+            assert options["sections"]["СПС"]["symbols"][0]["block_id"]
+            review = await call(
+                "kit_check_topology",
+                network={
+                    "kind": "path",
+                    "source": "a",
+                    "evidence": "РЭ",
+                    "nodes": {"a": [0, 0], "b": [1, 0]},
+                    "edges": [{"start": "a", "end": "b"}],
+                },
+            )
+            assert review["status"] == "ok"
             sheet = await call("kit_review_sheet", data={"sheet": "A", "connection_sheet": True})
             assert sheet["findings"][0]["code"] == "NO_WIRING"
             assert (
