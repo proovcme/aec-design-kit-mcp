@@ -1,6 +1,7 @@
 """Read-only comparison of print layouts. Page numbers are physical PDF pages."""
 
 import re
+from bisect import bisect_right
 from collections import Counter
 from contextlib import ExitStack
 from typing import Literal
@@ -17,6 +18,7 @@ Kind = Literal[
     "general",
     "plan",
     "structure",
+    "schematic",
     "connection",
     "detail",
     "cabinet",
@@ -31,6 +33,7 @@ CHECKS = {
     "contents": "Сопоставить наименования, обозначения и номера с основными надписями. Отделить прилагаемые документы.",
     "general": "Слева ведомости по составу комплекта, справа общие указания. Проверить порядок, ссылки и действующие редакции.",
     "plan": "Проверить границу, номера и экспликацию помещений, типы линий, УГО, привязки от стен, отметки, переходы и ссылки на узлы.",
+    "schematic": "Сверить питание, защиту, позиции цепей, обозначения шин, переходы и расчётные значения со всеми продолжениями.",
     "structure": "Проследить источник, линии, ответвления, адреса, конечные приборы, переходы на смежные листы.",
     "connection": "Сверить исполнение и каждый задействованный вывод с рисунком РЭ. Проверить обе стороны линии, жилы, полярность и адреса.",
     "detail": "Проверить ссылку с плана, границы применимости, основание, сечение, крепление, размеры, отметки и позиции поставки.",
@@ -45,9 +48,68 @@ COMMON = "Сверить формат, рамку, боковые графы, о
 LIMIT = "Показатели заполнения ориентировочные. Сравнение не подтверждает соответствие нормам и не заменяет просмотр листа."
 
 
+class PrintedGrid(Strict):
+    """Fixed grid on the print, with expected readings independent of the actual PDF."""
+
+    axis: Literal["x", "y"]
+    boundaries: list[float] = Field(min_length=2, max_length=501)
+    fields: dict[Key, tuple[float, float]] = Field(min_length=1, max_length=50)
+    expected: list[dict[Key, Key]] = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def check_grid(self):
+        def increasing(seq):
+            return seq[0] >= 0 and all(x < y for x, y in zip(seq, seq[1:]))
+
+        if len(self.boundaries) != len(self.expected) + 1 or not increasing(self.boundaries):
+            raise ValueError("Укажите N+1 возрастающих границ для N строк или граф")
+        if not all(increasing(pair) for pair in self.fields.values()):
+            raise ValueError("Проверьте границы полей по поперечной оси")
+        ranges = sorted(self.fields.values())
+        if any(b > c for (_, b), (c, _) in zip(ranges, ranges[1:])):
+            raise ValueError("Поля сетки перекрываются")
+        if any(set(row) != self.fields.keys() for row in self.expected):
+            raise ValueError("Каждая запись должна содержать все поля сетки")
+        return self
+
+
+def read_grid(page, grid):
+    mm = 25.4 / 72
+    axis = 0 if grid.axis == "x" else 1
+    size = [page.rect.width * mm, page.rect.height * mm]
+    if grid.boundaries[-1] > size[axis] or any(end > size[1 - axis] for _, end in grid.fields.values()):
+        raise ValueError("Границы сетки выходят за пределы отпечатка")
+    cells = [{key: [] for key in grid.fields} for _ in grid.expected]
+    for word in page.get_text("words"):
+        rect = pdf.Rect(word[:4]) * page.rotation_matrix
+        pos = [(rect.x0 + rect.x1) * mm / 2, (rect.y0 + rect.y1) * mm / 2]
+        row = bisect_right(grid.boundaries, pos[axis]) - 1
+        if not 0 <= row < len(cells):
+            continue
+        for key, (a, b) in grid.fields.items():
+            if a <= pos[1 - axis] < b:
+                cells[row][key].append((rect.y0, rect.x0, word[4]))
+    findings = []
+    total = 0
+    for i, expected in enumerate(grid.expected):
+        for key, target in expected.items():
+            actual = " ".join(word for _, _, word in sorted(cells[i][key]))
+            if " ".join(target.split()) != actual:
+                total += 1
+                if len(findings) < 100:
+                    findings.append(dict(band=i + 1, field=key, expected=target, actual=actual[:180]))
+    return dict(
+        cells=len(grid.fields) * len(cells),
+        differences=total,
+        findings=findings,
+        truncated=total > len(findings),
+    )
+
+
 class PagePair(Strict):
     page: PositiveInt
     kind: Kind
+    grid: PrintedGrid | None = None
     sample: str | None = None
     sample_page: PositiveInt | None = None
     match: Literal["direct", "graphic", "none"] = "direct"
@@ -188,6 +250,7 @@ def volume_review(data: VolumeReview | None = None):
         "common": COMMON,
         "limit": LIMIT,
         "flags": {
+            "CHECK_GRID": "Проверить расхождения в строках или графах по текстовому слою и отпечатку.",
             "VISUAL_TEXT": "Нет текстового слоя. Проверить визуально.",
             "CHECK_ROOM_LIST": "Заголовок экспликации не найден в тексте. Проверить глазами.",
             "CHECK_INDEX": "Сверить ведомость основных комплектов или ссылку в последнем пункте общих указаний по применимой редакции СПДС.",
@@ -227,12 +290,16 @@ def volume_review(data: VolumeReview | None = None):
             sample = metrics(p.sample, p.sample_page) if p.sample else None
             rows.append(
                 {
-                    **p.model_dump(exclude_none=True),
+                    **p.model_dump(exclude_none=True, exclude={"grid"}),
                     "current": sheet,
                     "reference": sample,
                     **compare(p.kind, sheet, sample),
                 }
             )
+            if p.grid is not None:
+                rows[-1]["grid"] = read_grid(doc[p.page - 1], p.grid)
+                if rows[-1]["grid"]["differences"]:
+                    rows[-1]["review"].append("CHECK_GRID")
         result.update(
             page_count=len(doc),
             sha256=digest,

@@ -64,6 +64,18 @@ previous["aec-design-kit/references/volume-review.md"] = {
     "2fee7dc4508d42b3a6fa0402252506d1def4e7d24b4a56aeba929bf717267a78",
     "fb099a4b8e6c8090d1bd98ac4a038d097fe49f7677bcdb5e9ddbd307ac9c74f8",
 }
+# Unmodified skills shipped with the previous kit.
+for rel, previous_sha in {
+    "aec-design-kit/SKILL.md": "aa0f24f71e7d9692ab1f065006858bec0f5e8e3103810d6ad1e28e7b97441a37",
+    "aec-design-kit/references/design-tools.md": "94adc88867c3200c94c982b7bbd7a6c56d698fa5818b64985e194cfb54087446",
+    "aec-design-kit/references/sheet-review.md": "eb71786f7737bdf899e4af537dcafb3381dd6b168329841e5e48772052994fa0",
+    "aec-design-kit/references/volume-review.md": "a7fa965863c76510b829d5047bc5eccf25c7e02fa9cc811156551ded4acad1bc",
+    "aec-design-security-systems/SKILL.md": "33fb72d21aa795f6530201cf19132a24e47e3e8f34639c338d3fd529a3fbe20a",
+    "aec-design-security-systems/agents/openai.yaml": "820be4e875b0b4f97e3145bb7b490196f88013a74a92a3343338b78361f2de77",
+    "aec-engineering-design-process/SKILL.md": "ed3624ec591ef2d7df391a5bcbfa85af526b53548d9bdfc624abcc7f7d8eaec7",
+    "aec-engineering-design-process/references/process.md": "f78e951bfe68ad601204f494ab62b3370b8abcce9892dfb59bb5b32960392a4c",
+}.items():
+    previous.setdefault(rel, set()).add(previous_sha)
 pending = {}
 for rel in (
     "aec-engineering-design-process/SKILL.md",
@@ -82,7 +94,13 @@ for rel in (
     old_data = dst.read_bytes() if dst.exists() else None
     if old_data == new:
         continue
-    if old_data is not None and hashlib.sha256(old_data).hexdigest() not in previous.get(rel, set()):
+    # Editors may change only the UTF-8 BOM or Windows line endings.
+    if old_data is not None:
+        canonical = old_data.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")
+        if canonical == new:
+            continue
+        digests = {hashlib.sha256(data).hexdigest() for data in (old_data, canonical)}
+    if old_data is not None and digests.isdisjoint(previous.get(rel, set())):
         raise RuntimeError(f"Локальные изменения в {dst}. Сравните с {skill}")
     pending[dst] = (old_data, new)
 before = cfg.read_bytes() if cfg.exists() else b""

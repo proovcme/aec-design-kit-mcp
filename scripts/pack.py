@@ -28,6 +28,8 @@ files = [
         "skills/aec-engineering-design-process/agents/openai.yaml",
         "skills/aec-engineering-design-process/references/process.md",
         "examples/coordination.json",
+        "examples/panels.json",
+        "examples/networks.json",
     ]
 ]
 for pattern in [

@@ -111,3 +111,41 @@ def test_totals_compare_independent_counts_with_printed_caption():
     assert [f["code"] for f in r["findings"]] == ["PRINTED_TOTAL"]
     assert "9 шт." in r["findings"][0]["detail"]
     assert not review(SheetCheck(sheet="A", totals=[dict(total, displayed=9)]))["review_required"]
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_printed_cells(sandbox, rotation):
+    from aec_design_kit.layout import PrintedGrid
+
+    path = sandbox / "grid.pdf"
+    with pdf.open() as doc:
+        page = doc.new_page(width=400, height=400)
+        for i, words in enumerate((("Q1", "L1"), ("Q2", "L2"))):
+            for j, word in enumerate(words):
+                page.insert_text((60 + 200 * j, 75 + 200 * i), word)
+        page.set_rotation(rotation)
+        doc.save(path)
+    order = [["Q1", "L1"], ["Q2", "L2"]]
+    for _ in range(rotation // 90):
+        order = [list(row) for row in zip(*order[::-1])]
+    grid = PrintedGrid(
+        axis="y",
+        boundaries=[0, 70, 140],
+        fields=dict(a=(0, 70), b=(70, 140)),
+        expected=[dict(a=a, b=b) for a, b in order],
+    )
+    pair = PagePair(page=1, kind="schematic", match="none", note="demo", grid=grid)
+
+    def read():
+        return volume_review(VolumeReview(pdf=str(path), pages=[pair]))["pages"][0]
+
+    assert read()["grid"]["differences"] == 0
+    grid.expected.reverse()
+    data = read()
+    assert data["grid"]["differences"] == 4 and "CHECK_GRID" in data["review"]
+    grid.expected[0]["a"] = "Q9"
+    assert read()["grid"]["findings"][0]["expected"] == "Q9"
+    with pytest.raises(ValidationError):
+        PrintedGrid(
+            axis="x", boundaries=[0, 1, 1], fields=dict(a=(0, 1)), expected=[dict(a="Q"), dict(a="R")]
+        )

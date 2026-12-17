@@ -96,10 +96,32 @@ class SystemLink(Strict):
     function: Key = Field(description="Тип связи, интерфейс или назначение сигнала")
 
 
+class CircuitBand(Strict):
+    """Column or row bounded by the ruling on the actual print."""
+
+    ref: Key
+    lower: float
+    upper: float
+    marks: dict[Key, float] = Field(max_length=100)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.lower >= self.upper:
+            raise ValueError("Укажите границы графы или строки по возрастанию")
+        return self
+
+
+class Alignment(Strict):
+    axis: Literal["x", "y"]
+    required: list[Key] = Field(min_length=1, max_length=100)
+    bands: list[CircuitBand] = Field(min_length=1, max_length=500)
+
+
 class Diagram(Heading):
     """Отдельное поле на отпечатке. Размеры в миллиметрах, отсчёт от левого верхнего угла."""
 
     kind: Literal["structure", "connection", "schematic"]
+    alignment: Alignment | None = None
     links: list[SystemLink] = Field(default_factory=list, max_length=5000)
     wires: list[Wire] = Field(default_factory=list, max_length=5000)
     circuit_refs: list[Key] = Field(
@@ -107,10 +129,46 @@ class Diagram(Heading):
     )
 
 
-def check_diagrams(diagrams, flag):
+def check_alignment(d, flag):
+    a = d.alignment
+    low, high = d.bbox[::2] if a.axis == "x" else d.bbox[1::2]
+    assigned = set()
+    end = low
+    for band in sorted(a.bands, key=lambda x: x.lower):
+        loc = f"{d.text} / {band.ref}"
+        if band.ref in assigned:
+            flag("BAND_DUPLICATE", loc, "Цепь повторяется в разных полосах схемы")
+        assigned.add(band.ref)
+        if band.lower < low or band.upper > high:
+            flag("BAND_OUTSIDE", loc, "Проверить границы поля схемы")
+        if band.lower < end and band.lower >= low:
+            flag("BAND_OVERLAP", loc, "Соседние строки или графы перекрываются")
+        end = max(end, band.upper)
+        for key in a.required:
+            if key not in band.marks:
+                flag("BAND_MISSING", loc, key)
+        for key, pos in band.marks.items():
+            if not band.lower < pos < band.upper:
+                flag(
+                    "BAND_SHIFT",
+                    loc,
+                    f"{key} — {a.axis} = {pos:g} мм, границы {band.lower:g}…{band.upper:g} мм",
+                )
+    if d.kind == "schematic":
+        for tag in sorted(assigned ^ set(d.circuit_refs)):
+            flag("BAND_REF", d.text, tag)
+
+
+def check_diagrams(diagrams, protected, flag):
     for i, d in enumerate(diagrams):
         area = d.text
         x, y, x1, y1 = d.bbox
+        if d.alignment:
+            check_alignment(d, flag)
+        for zone in protected:
+            a, b, a1, b1 = zone.bbox
+            if max(x, a) < min(x1, a1) and max(y, b) < min(y1, b1):
+                flag("DIAGRAM_PROTECTED", area, f"Наложение на поле «{zone.text}»")
         for other in diagrams[:i]:
             a, b, a1, b1 = other.bbox
             if max(x, a) < min(x1, a1) and max(y, b) < min(y1, b1):
@@ -137,6 +195,7 @@ def check_diagrams(diagrams, flag):
 
 
 class SheetCheck(Strict):
+    protected: list[Heading] = Field(default_factory=list, max_length=100)
     diagrams: list[Diagram] = Field(default_factory=list, max_length=100)
     sheet: Key
     headings: list[Heading] = []
@@ -213,7 +272,7 @@ def review(data: SheetCheck):
             flag("SYMBOL_BASIS", s.function, "Указать источник и эталон УГО для этого вида чертежа")
         elif s.used != s.expected:
             flag("SYMBOL_MISMATCH", s.function, "Проверить УГО по " + s.reference)
-    check_diagrams(data.diagrams, flag)
+    check_diagrams(data.diagrams, data.protected, flag)
     fields = [(wire, d.kind == "connection") for d in data.diagrams for wire in d.wires]
     if (
         data.connection_sheet

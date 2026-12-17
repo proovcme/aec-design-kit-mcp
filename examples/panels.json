@@ -1,0 +1,175 @@
+{
+  "data": {
+    "evidence": "Учебная ведомость. Предельные значения приведены для проверки примера",
+    "method": "current_sum",
+    "line_neutral_v": 230,
+    "min_spare_pct": 20,
+    "min_free_pct": 20,
+    "phase_spread": {
+      "maximum_pct": 15,
+      "base": "min"
+    },
+    "panels": [
+      {
+        "id": "A",
+        "supply": "3P",
+        "din_total": 24,
+        "din_used": 16,
+        "limit_a": 16,
+        "circuits": [
+          {
+            "breaker": "Q1",
+            "sku": "DEMO-3",
+            "group": "M1",
+            "phase": "3P",
+            "kw": 2.76,
+            "demand": 0.75,
+            "pf": 0.75
+          },
+          {
+            "breaker": "Q2",
+            "sku": "DEMO-1",
+            "spare": true
+          }
+        ]
+      },
+      {
+        "id": "B",
+        "supply": "L2",
+        "replace_at_input": true,
+        "din_total": 12,
+        "din_used": 6,
+        "limit_a": 10,
+        "circuits": [
+          {
+            "breaker": "Q1",
+            "sku": "DEMO-1",
+            "group": "N1",
+            "phase": "L2",
+            "kw": 1.15,
+            "demand": 1,
+            "pf": 1
+          },
+          {
+            "breaker": "Q2",
+            "sku": "DEMO-1",
+            "spare": true
+          }
+        ]
+      }
+    ],
+    "views": [
+      {
+        "name": "Однолинейные схемы",
+        "sheets": [
+          {
+            "source": "Лист 1",
+            "board": "A",
+            "installed_kw": 2.76,
+            "demand_kw": 2.07,
+            "highest_a": 4,
+            "phase_a": [
+              4,
+              4,
+              4
+            ],
+            "apparent_kva": 2.76,
+            "lines": [
+              {
+                "breaker": "Q1",
+                "sku": "DEMO-3",
+                "group": "M1",
+                "phase": "3P",
+                "demand_kw": 2.07,
+                "current_a": 4
+              }
+            ]
+          },
+          {
+            "source": "Лист 2",
+            "board": "A",
+            "installed_kw": 2.76,
+            "demand_kw": 2.07,
+            "highest_a": 4,
+            "lines": [
+              {
+                "breaker": "Q2",
+                "sku": "DEMO-1",
+                "group": null,
+                "phase": null
+              }
+            ]
+          },
+          {
+            "source": "Лист 3",
+            "board": "B",
+            "installed_kw": 1.15,
+            "demand_kw": 1.15,
+            "highest_a": 5,
+            "lines": [
+              {
+                "breaker": "Q1",
+                "group": "N1",
+                "phase": "L2",
+                "kw": 1.15,
+                "current_a": 5
+              },
+              {
+                "breaker": "Q2",
+                "group": null,
+                "phase": null
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "spec_quantities": {
+      "DEMO-1": 3,
+      "DEMO-3": 1
+    },
+    "modes": [
+      {
+        "id": "I",
+        "evidence": "Учебная схема, ввод I",
+        "feeds": {
+          "F1": {
+            "boards": [
+              "A"
+            ],
+            "extra_kw": 0
+          },
+          "F2": {
+            "boards": [
+              "B"
+            ],
+            "extra_kw": 0.5
+          }
+        },
+        "input_kw": {
+          "B": 1.3
+        }
+      },
+      {
+        "id": "II",
+        "evidence": "Учебная схема, ввод II",
+        "feeds": {
+          "F1": {
+            "boards": [
+              "A",
+              "B"
+            ],
+            "extra_kw": 0
+          },
+          "F2": {
+            "boards": [],
+            "extra_kw": 0.5
+          }
+        },
+        "input_kw": {
+          "B": 1.3
+        }
+      }
+    ]
+  }
+}

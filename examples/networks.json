@@ -1,0 +1,73 @@
+{
+  "data": {
+    "reference": "План",
+    "direction": "toward",
+    "compare_marks": false,
+    "views": {
+      "План": {
+        "kind": "tree",
+        "source": "O",
+        "profile": "gravity-drain",
+        "evidence": "Учебный план",
+        "nodes": {
+          "O": [
+            0,
+            0
+          ],
+          "T": [
+            0,
+            500
+          ],
+          "A": [
+            -300,
+            500
+          ],
+          "B": [
+            400,
+            500
+          ]
+        },
+        "edges": [
+          {
+            "start": "T",
+            "end": "O"
+          },
+          {
+            "start": "A",
+            "end": "T"
+          },
+          {
+            "start": "B",
+            "end": "T"
+          }
+        ]
+      },
+      "Схема": {
+        "kind": "tree",
+        "source": "O",
+        "profile": "gravity-drain",
+        "evidence": "Учебная схема",
+        "nodes": {
+          "O": null,
+          "T": null,
+          "A": null,
+          "B": null
+        },
+        "edges": [
+          {
+            "start": "T",
+            "end": "O"
+          },
+          {
+            "start": "A",
+            "end": "T"
+          },
+          {
+            "start": "B",
+            "end": "T"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,11 +1,19 @@
 """Discipline-based design templates. Connectivity comes only from named nodes."""
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Annotated, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    StrictBool,
+    StringConstraints,
+    model_validator,
+)
 from shapely import LineString, Point, STRtree
 
 from . import cad
@@ -40,7 +48,7 @@ def catalogue(discipline: str = "", query: str = "") -> dict:
             continue
         group = CATALOG.get(section, {})
         symbols = []
-        lib_names = ([group["library"]] if group else []) + group.get("related", [])
+        lib_names = ([group["library"]] if group.get("library") else []) + group.get("related", [])
         paths = [REPO / "library" / (name + ".json") for name in lib_names]
         seen = set()
         for lib in paths + local[section]:
@@ -206,4 +214,103 @@ def check(net: Network) -> dict:
         scope="Один контур в проекции XY. Отметки, проходки, совместимость и нормативные ограничения проверяются отдельно."
         if geometry
         else "Связность по узлам. Длина, трасса и пересечения не проверялись.",
+    )
+
+
+class Comparison(BaseModel):
+    """Compare separately transcribed views of a single physical circuit."""
+
+    model_config = ConfigDict(extra="forbid")
+    reference: Name
+    views: dict[Name, Network] = Field(min_length=2, max_length=12)
+    direction: Literal["either", "exact", "toward", "away"] = "either"
+    compare_marks: StrictBool = True
+
+    @model_validator(mode="after")
+    def check_reference(self):
+        if self.reference not in self.views:
+            raise ValueError("Укажите опорное представление из views")
+        return self
+
+
+def compare(data: Comparison) -> dict:
+    findings = []
+    summary = {}
+    count = 0
+
+    def flag(view, code, **detail):
+        nonlocal count
+        count += 1
+        if len(findings) < 250:
+            findings.append(dict(view=view, code=code, **detail))
+
+    def links(net):
+        return {tuple(sorted((e.start, e.end))): e for e in net.edges}
+
+    ref = data.views[data.reference]
+    expected = links(ref)
+    for name, net in data.views.items():
+        result = check(net)
+        for finding in result["findings"]:
+            flag(name, **finding)
+        if result["limit_reached"]:
+            flag(name, "TOPOLOGY_LIMIT")
+        summary[name] = dict(
+            evidence=net.evidence,
+            nodes=len(net.nodes),
+            edges=len(net.edges),
+            geometry_checked=result["geometry_checked"],
+            xy_mm=result["length_mm"] if result["status"] == "ok" else None,
+        )
+        for field in ("kind", "source"):
+            if getattr(net, field) != getattr(ref, field):
+                flag(
+                    name,
+                    "NETWORK_MISMATCH",
+                    field=field,
+                    expected=getattr(ref, field),
+                    actual=getattr(net, field),
+                )
+        if net.profile and ref.profile and net.profile != ref.profile:
+            flag(name, "PROFILE_CONFLICT", expected=ref.profile, actual=net.profile)
+        for n in sorted(ref.nodes.keys() - net.nodes.keys()):
+            flag(name, "NODE_MISSING", node=n)
+        for n in sorted(net.nodes.keys() - ref.nodes.keys()):
+            flag(name, "NODE_EXTRA", node=n)
+        actual = links(net)
+        for key in sorted(expected.keys() - actual.keys()):
+            flag(name, "LINK_MISSING", pair=list(key), mark=expected[key].cable)
+        for key in sorted(actual.keys() - expected.keys()):
+            flag(name, "LINK_EXTRA", pair=list(key), mark=actual[key].cable)
+        if data.compare_marks:
+            for i, e in enumerate(net.edges):
+                if not e.cable:
+                    flag(name, "NO_MARK", edge=i, pair=[e.start, e.end])
+        for key in sorted(expected.keys() & actual.keys()):
+            e, r = actual[key], expected[key]
+            if data.compare_marks and e.cable != r.cable:
+                flag(name, "MARK_MISMATCH", pair=list(key), expected=r.cable, actual=e.cable)
+            if data.direction != "either" and e.start != r.start:
+                flag(name, "REVERSED_LINK", expected=[r.start, r.end], actual=[e.start, e.end])
+        # On a connected tree a unique parent on every non-root node fixes all directions.
+        if data.direction in ("toward", "away"):
+            if net.kind == "ring":
+                flag(name, "RING_HAS_NO_ROOT_FLOW")
+            else:
+                parent_count = Counter(
+                    e.start if data.direction == "toward" else e.end for e in net.edges
+                )
+                for n in net.nodes:
+                    if parent_count[n] != int(n != net.source):
+                        flag(name, "FLOW_DIRECTION", node=n, parents=parent_count[n])
+    return dict(
+        status="review" if findings else "ok",
+        reference=data.reference,
+        direction=data.direction,
+        marks_checked=data.compare_marks,
+        views=summary,
+        findings=findings,
+        count=count,
+        truncated=count > len(findings),
+        scope="Сопоставлены названные узлы и участки одного контура. Длины XY приведены по каждому виду отдельно. Отметки, уклоны, клеммы и монтажную длину проверить по исходным документам.",
     )

@@ -150,6 +150,10 @@ def test_installer(sandbox):
         assert (sandbox / relative).read_bytes() == (storage.REPO / relative).read_bytes()
     cfg = (sandbox / "config.toml").read_bytes()
     subprocess.run(cmd, env=env, check=True)
+    windows = b"\xef\xbb\xbf" + skill.read_bytes().replace(b"\n", b"\r\n")
+    skill.write_bytes(windows)
+    subprocess.run(cmd, env=env, check=True)
+    assert skill.read_bytes() == windows
     skill.write_bytes(b"custom")
     assert subprocess.run(cmd, env=env).returncode
     assert skill.read_bytes() == b"custom" and (sandbox / "config.toml").read_bytes() == cfg
